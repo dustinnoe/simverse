@@ -1,0 +1,30 @@
+# Go binaries & build output
+/simversed
+/simversed.exe
+/bin/
+*.test
+*.out
+coverage.txt
+
+# Local state & generated keys
+/var/
+*.db
+*.db-wal
+*.db-shm
+simverse-ca.pem
+wg-client.conf
+
+# Docs & site build output
+/site/
+/.cache/
+/.venv/
+/.wrangler/
+__pycache__/
+*.pyc
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.env

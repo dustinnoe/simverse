@@ -1,0 +1,33 @@
+name: Go CI & Container Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Vet and run tests with race detector
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Build static simversed binary
+        run: CGO_ENABLED=0 go build -trimpath -o bin/simversed ./cmd/simversed
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t simverse:ci .

@@ -1,0 +1,163 @@
+/* Simverse Docs — Tactical Carbon & Volt-Lime Technical Theme
+   Distinct identity separate from WayFoundry's ocean-teal Rails theme. */
+
+:root {
+  --sv-carbon: #18181b;
+  --sv-carbon-deep: #09090b;
+  --sv-ink: #18181b;
+  --sv-ink-muted: #52525b;
+  --sv-lime: #84cc16;
+  --sv-lime-bright: #a3e635;
+  --sv-lime-deep: #4d7c0f;
+  --sv-orange: #ea580c;
+  --sv-indigo: #4f46e5;
+  --sv-banner-bg: #f7fee7;
+  --sv-banner-border: #65a30d;
+  --sv-card-bg: #ffffff;
+  --sv-card-border: #e4e4e7;
+  --sv-code-bg: #f4f4f5;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: var(--sv-carbon);
+  --md-accent-fg-color: var(--sv-lime-deep);
+  --md-typeset-a-color: var(--sv-lime-deep);
+  --md-code-bg-color: var(--sv-code-bg);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #09090b;
+  --md-primary-fg-color: #101014;
+  --md-accent-fg-color: var(--sv-lime-bright);
+  --md-typeset-a-color: var(--sv-lime-bright);
+  --sv-banner-bg: rgba(163, 230, 53, 0.08);
+  --sv-banner-border: var(--sv-lime-bright);
+  --sv-card-bg: #111116;
+  --sv-card-border: rgba(255, 255, 255, 0.12);
+}
+
+/* Sharp matte-carbon header with razor volt-lime bottom bar */
+.md-header {
+  background: #101014;
+  border-bottom: 2px solid var(--sv-lime-bright);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
+}
+
+.md-typeset {
+  font-size: 0.87rem;
+  line-height: 1.7;
+}
+
+.md-typeset h1 {
+  color: var(--sv-ink);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  margin-bottom: 1rem;
+}
+
+.md-typeset h2 {
+  color: var(--sv-ink);
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  margin-top: 2.1rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--sv-lime) 45%, #d4d4d8);
+}
+
+[data-md-color-scheme="slate"] .md-typeset h1,
+[data-md-color-scheme="slate"] .md-typeset h2,
+[data-md-color-scheme="slate"] .md-typeset h3 {
+  color: #fafafa;
+}
+
+/* Simverse Callout Banner (sharp technical geometry) */
+.sv-banner {
+  margin: 1.1rem 0 1.6rem;
+  padding: 1.05rem 1.35rem;
+  border: 1px solid color-mix(in srgb, var(--sv-banner-border) 35%, transparent);
+  border-left: 4px solid var(--sv-banner-border);
+  border-radius: 4px;
+  background: var(--sv-banner-bg);
+}
+
+.sv-banner > p:first-child {
+  margin-top: 0;
+  font-weight: 500;
+}
+
+/* Card Index Grid */
+.sv-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.9rem;
+  margin: 1rem 0 1.8rem;
+}
+
+.sv-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0.95rem 1.1rem;
+  border: 1px solid var(--sv-card-border);
+  border-top: 3px solid var(--sv-lime);
+  border-radius: 5px;
+  background: var(--sv-card-bg);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.sv-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--sv-lime);
+}
+
+.sv-card h3 {
+  margin: 0 0 0.38rem !important;
+  font-size: 0.94rem;
+}
+
+.sv-card h3 a {
+  text-decoration: none;
+  font-weight: 750;
+}
+
+.sv-card p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  opacity: 0.88;
+}
+
+/* Technical Tables */
+.md-typeset table:not([class]) {
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--sv-card-border);
+}
+
+.md-typeset table:not([class]) th {
+  background: #18181b;
+  color: #bef264;
+  font-weight: 700;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Protocol / Status Badges */
+.sv-pill {
+  display: inline-block;
+  padding: 0.12rem 0.48rem;
+  border-radius: 3px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(132, 204, 22, 0.16);
+  color: #3f6212;
+  border: 1px solid rgba(132, 204, 22, 0.4);
+}
+
+[data-md-color-scheme="slate"] .sv-pill {
+  color: #bef264;
+  background: rgba(163, 230, 53, 0.14);
+}

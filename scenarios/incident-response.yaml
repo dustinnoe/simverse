@@ -1,0 +1,96 @@
+name: incident-response-leaked-pat
+description: Compromised CI token and active C2 beaconing scenario for testing destructive SOAR containment playbooks with zero blast radius.
+reset_first: true
+
+saas:
+  github:
+    repos:
+      - owner: acme
+        name: payments-api
+        description: Production payment gateway
+        private: true
+        collaborators: [alice, svc-build-compromised]
+    issues:
+      - repo: acme/payments-api
+        title: "ALERT: Suspicious PAT usage from 198.51.100.44"
+        body: "Detected anomalous clone activity using token tok-leaked-42."
+        state: open
+        labels: [incident, p1, secret-leak]
+    tokens:
+      - id: tok-leaked-42
+        owner: svc-build-compromised
+        token: ghp_sim_LEAKED_SECRET_424242
+        scopes: [repo, admin:org]
+
+  jira:
+    projects:
+      - key: SEC
+        name: Security Incident Response
+        lead: alice
+    issues:
+      - key: SEC-404
+        project_key: SEC
+        summary: "P1: Compromised GitHub PAT and C2 egress to 198.51.100.44"
+        description: "Contain leaked token, isolate switch port Gi1/0/2, and push deny rule on fw01."
+        issue_type: Incident
+        status: To Do
+        priority: Critical
+        assignee: alice
+        labels: [incident, p1, soar]
+
+  slack:
+    channels:
+      - id: C00000001
+        name: secops
+        topic: Active P1 Incident Bridge
+    users:
+      - id: U00000002
+        name: alice
+        real_name: Alice Chen
+        email: alice@acme.simverse
+      - id: U00000099
+        name: svc-build-compromised
+        real_name: Compromised Build Account
+        email: build@acme.simverse
+    messages:
+      - channel: secops
+        user: U00000002
+        text: "P1 Incident SEC-404 opened: anomalous C2 traffic observed to 198.51.100.44."
+
+devices:
+  - id: fw01
+    vendor: paloalto
+    ip: 10.10.0.1
+    hostname: fw01.net.simverse
+    config:
+      model: PA-3420
+      version: 11.1.2-h3
+      api_key: SIMVERSE_PANOS_API_KEY
+      rules:
+        - name: allow-outbound-all
+          from: trust
+          to: untrust
+          source: 10.10.0.0/16
+          destination: any
+          application: any
+          action: allow
+
+  - id: sw01
+    vendor: cisco_ios
+    ip: 10.10.0.2
+    hostname: sw01.net.simverse
+    config:
+      model: WS-C3850-24P
+      ios_version: 15.2(7)E8
+      community: public
+      interfaces:
+        - index: 1
+          name: GigabitEthernet1/0/1
+          ip_address: 10.10.0.2
+          admin_up: true
+          description: Uplink-Core
+        - index: 2
+          name: GigabitEthernet1/0/2
+          ip_address: unassigned
+          admin_up: true
+          description: Compromised-Build-Runner-04

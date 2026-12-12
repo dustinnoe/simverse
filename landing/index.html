@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simverse — Deterministic SaaS &amp; Network Device Simulation Engine</title>
+  <meta name="description" content="Simverse emulates stateful SaaS APIs (GitHub, Jira, Slack) and network devices (Palo Alto, Cisco IOS) behind *.simverse and 10.10.0.0/16 inside a single Go binary — built for zero-blast-radius security automation and testing.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <canvas id="range-canvas" aria-hidden="true"></canvas>
+  <div class="grid-vignette" aria-hidden="true"></div>
+
+  <div class="shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="#top" aria-label="Simverse Home">
+          <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="60" height="60" rx="10" fill="#09090b" stroke="#27272a" stroke-width="2"/>
+            <polygon points="32,10 51,21 51,43 32,54 13,43 13,21" fill="#101014" stroke="#a3e635" stroke-width="2.4"/>
+            <path d="M32 10 L32 32 M51 21 L32 32 M13 43 L32 32" stroke="#818cf8" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M32 32 L51 43" stroke="#f97316" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="32" cy="32" r="5" fill="#a3e635"/>
+            <circle cx="51" cy="43" r="3.4" fill="#09090b" stroke="#f97316" stroke-width="2"/>
+          </svg>
+          <span class="brand-word">SIMVERSE</span>
+          <span class="brand-tag">v0.1</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a class="nav-link" href="#range">Live Range</a>
+          <a class="nav-link" href="#pillars">Architecture</a>
+          <a class="nav-link" href="#twins">Twins</a>
+          <a class="nav-link" href="#config">Specs &amp; API</a>
+          <a class="nav-link" href="#quickstart">Quickstart</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <a class="btn btn-ghost btn-sm" href="https://github.com/dustinnoe/simverse" target="_blank" rel="noopener noreferrer">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a10.96 10.96 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.42.36.79 1.07.79 2.15v3.19c0 .31.21.66.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+            GitHub
+          </a>
+          <a class="btn btn-volt btn-sm" href="./docs/">
+            Read Docs
+            <span aria-hidden="true">&rarr;</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero -->
+      <section class="hero">
+        <div class="container">
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <div class="telemetry-strip">
+                <span class="live-indicator"></span>
+                <span>TLD <strong>*.simverse</strong></span>
+                <span class="sep">/</span>
+                <span>CIDR <strong>10.10.0.0/16</strong></span>
+                <span class="sep">/</span>
+                <span>SINGLE BINARY <strong>simversed</strong></span>
+              </div>
+
+              <h1>
+                Deterministic SaaS &amp; network twins.
+                <span class="accent-lime">Zero blast radius.</span>
+              </h1>
+
+              <p class="hero-lead">
+                Test destructive security playbooks&mdash;credential revocation, firewall rule pushes,
+                switch-port isolation, and chaos retries&mdash;against stateful behavioral clones running
+                inside one compiled Go binary and one minimal Docker container.
+              </p>
+
+              <div class="hero-actions">
+                <button type="button" class="btn btn-volt btn-lg" id="hero-launch-sim">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+                  Run Containment Drill
+                </button>
+                <a class="btn btn-outline btn-lg" href="./docs/">
+                  Explore Documentation
+                  <span aria-hidden="true">&rarr;</span>
+                </a>
+                <a class="btn btn-ghost btn-lg" href="./docs/learn/getting-started/">
+                  5-Minute Quickstart
+                </a>
+              </div>
+
+              <div class="cmd-dock" role="region" aria-label="Quick launch command">
+                <span class="cmd-badge">DOCKER</span>
+                <code id="hero-cmd">docker compose up --build &amp;&amp; curl http://127.0.0.1:9090/_admin/twins</code>
+                <button type="button" class="btn btn-ghost btn-xs" data-copy-target="hero-cmd">Copy</button>
+              </div>
+            </div>
+
+            <!-- Right Hero Live Telemetry Readout Card -->
+            <aside class="hero-rack reticle-box" aria-label="Simverse Runtime Summary">
+              <div class="rack-head">
+                <span class="mono">SIMVERSED // RUNTIME MANIFEST</span>
+                <span class="status-tag ok">ONLINE</span>
+              </div>
+              <div class="rack-rows">
+                <div class="rack-row">
+                  <span class="rack-key">DNS RESOLVER</span>
+                  <span class="rack-val mono">*.simverse &rarr; :53 UDP/TCP</span>
+                </div>
+                <div class="rack-row">
+                  <span class="rack-key">TLS AUTHORITY</span>
+                  <span class="rack-val mono">Auto Root CA &rarr; Dynamic SNI</span>
+                </div>
+                <div class="rack-row">
+                  <span class="rack-key">SAAS TWINS</span>
+                  <span class="rack-val mono">github &middot; jira &middot; slack</span>
+                </div>
+                <div class="rack-row">
+                  <span class="rack-key">DEVICE SUBNET</span>
+                  <span class="rack-val mono">10.10.0.1 (PA) &middot; 10.10.0.2 (IOS)</span>
+                </div>
+                <div class="rack-row">
+                  <span class="rack-key">TUNNEL STACK</span>
+                  <span class="rack-val mono">wireguard-go + gVisor :51820</span>
+                </div>
+                <div class="rack-row">
+                  <span class="rack-key">STATE ENGINE</span>
+                  <span class="rack-val mono">SQLite WAL &rarr; Postgres DSN</span>
+                </div>
+              </div>
+              <div class="rack-foot">
+                <span class="mono">CGO_ENABLED=0</span>
+                <span class="mono">FOOTPRINT &lt; 40 MB RAM</span>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <!-- Interactive Cyber-Range Topology & Packet Simulator -->
+      <section class="section" id="range">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">01 // Interactive Cyber-Range Simulator</span>
+            <h2>Trace live packets across SaaS twins and dedicated device IPs</h2>
+            <p>
+              Select a simulation drill, toggle chaos fault injection, and press <strong>Execute</strong>.
+              Watch requests route through embedded Split-DNS and WireGuard into stateful SaaS &amp; firewall twins,
+              while streaming real <code>/_admin/audit</code> logs and device CLI output.
+            </p>
+          </div>
+
+          <div class="range-shell reticle-box">
+            <!-- Top scenario bar -->
+            <div class="range-topbar">
+              <div class="drill-tabs" role="tablist" aria-label="Simulation drills">
+                <button type="button" class="drill-tab active" role="tab" aria-selected="true" data-drill="containment">
+                  <span class="drill-num">01</span>
+                  SOAR Containment
+                  <span class="drill-meta">5 twins</span>
+                </button>
+                <button type="button" class="drill-tab" role="tab" aria-selected="false" data-drill="chaos">
+                  <span class="drill-num">02</span>
+                  Chaos &amp; Faults
+                  <span class="drill-meta">429 / drop</span>
+                </button>
+                <button type="button" class="drill-tab" role="tab" aria-selected="false" data-drill="snapshot">
+                  <span class="drill-num">03</span>
+                  Snapshot &amp; Rollback
+                  <span class="drill-meta">deterministic</span>
+                </button>
+              </div>
+
+              <div class="range-status-bar">
+                <span class="mono stat-pill">AUDIT <strong id="audit-counter">0</strong></span>
+                <span class="state-badge" id="sim-state" data-state="idle">
+                  <span class="dot"></span>
+                  <span id="sim-state-text">STANDBY</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- Controls + Chaos switches -->
+            <div class="range-controls">
+              <div class="ctrl-group">
+                <button type="button" class="btn btn-volt btn-sm" id="btn-play">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+                  <span id="btn-play-text">Execute Drill</span>
+                </button>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-step">Step &rarr;|</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-reset">Reset Range</button>
+              </div>
+
+              <div class="ctrl-group fault-toggles" aria-label="Live fault injection toggles">
+                <span class="mono fault-label">FAULT INJECTION:</span>
+                <label class="toggle-chip">
+                  <input type="checkbox" id="fault-jira-429">
+                  <span>Jira HTTP 429</span>
+                </label>
+                <label class="toggle-chip">
+                  <input type="checkbox" id="fault-gh-latency">
+                  <span>GitHub +450ms</span>
+                </label>
+                <label class="toggle-chip">
+                  <input type="checkbox" id="fault-fw-drop">
+                  <span>fw01 Drop Packet</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Main split viewport: Topology SVG + Telemetry Console -->
+            <div class="range-body">
+              <div class="topo-stage">
+                <svg id="range-svg" viewBox="0 0 820 450" role="img" aria-label="Interactive Simverse network topology">
+                  <defs>
+                    <marker id="mk-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M1 2 L9 5 L1 8 z" fill="#52525b"/>
+                    </marker>
+                    <marker id="mk-lime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                      <path d="M1 2 L9 5 L1 8 z" fill="#a3e635"/>
+                    </marker>
+                    <marker id="mk-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                      <path d="M1 2 L9 5 L1 8 z" fill="#818cf8"/>
+                    </marker>
+                    <marker id="mk-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                      <path d="M1 2 L9 5 L1 8 z" fill="#f97316"/>
+                    </marker>
+                  </defs>
+                  <g id="svg-zones"></g>
+                  <g id="svg-links"></g>
+                  <g id="svg-packets"></g>
+                  <g id="svg-nodes"></g>
+                </svg>
+
+                <div class="topo-footer">
+                  <div class="legend">
+                    <span class="lg"><i style="background:#a3e635"></i>HTTPS SaaS (*.simverse)</span>
+                    <span class="lg"><i style="background:#818cf8"></i>WireGuard L4 (10.10.0.0/16)</span>
+                    <span class="lg"><i style="background:#f97316"></i>Fault / Containment</span>
+                  </div>
+                  <span class="mono muted">Click any node to inspect state</span>
+                </div>
+              </div>
+
+              <!-- Telemetry Inspector -->
+              <aside class="console-pane" aria-label="Telemetry Inspector">
+                <div class="console-tabs" role="tablist">
+                  <button type="button" class="console-tab active" data-tab="audit">/_admin/audit</button>
+                  <button type="button" class="console-tab" data-tab="cli">Device CLI</button>
+                  <button type="button" class="console-tab" data-tab="node">Node State</button>
+                  <button type="button" class="console-tab" data-tab="yaml">scenario.yaml</button>
+                </div>
+
+                <div class="console-panel active" id="tab-audit">
+                  <div class="empty-note" id="audit-empty">
+                    Press <strong>Execute Drill</strong> or <strong>Step</strong> to stream recorded HTTP, XML API, SSH, and SNMP audit events.
+                  </div>
+                  <ul class="audit-stream" id="audit-list"></ul>
+                </div>
+
+                <div class="console-panel" id="tab-cli">
+                  <pre class="term-pre" id="cli-stream"></pre>
+                </div>
+
+                <div class="console-panel" id="tab-node">
+                  <div id="node-detail"></div>
+                </div>
+
+                <div class="console-panel" id="tab-yaml">
+                  <pre class="term-pre" id="yaml-preview"></pre>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4 Core Architecture Pillars -->
+      <section class="section" id="pillars">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">02 // Single-Binary Architecture</span>
+            <h2>One process. Every protocol. Identical locally or in the cloud.</h2>
+            <p>
+              Decouple your automation target config (<code>github.simverse</code>, <code>10.10.0.1</code>) from
+              physical infrastructure. Moving from Docker Desktop on Windows to a cloud VM requires only a DNS/WireGuard endpoint swap.
+            </p>
+          </div>
+
+          <div class="pillar-grid">
+            <article class="pillar-card reticle-box">
+              <div class="pillar-num mono">P01</div>
+              <h3>Custom TLD &amp; Auto Root CA</h3>
+              <p>
+                Embedded <code>miekg/dns</code> Split-DNS resolves <code>*.simverse</code> and device A records.
+                Dynamic <code>GetCertificate</code> mints trusted leaf certs on-the-fly for every hostname and virtual IP.
+              </p>
+              <div class="pillar-tags">
+                <span>:53 UDP/TCP</span>
+                <span>ECDSA P-256 CA</span>
+                <span>SNI Multiplex</span>
+              </div>
+            </article>
+
+            <article class="pillar-card reticle-box">
+              <div class="pillar-num mono">P02</div>
+              <h3>Two-Tier Virtual Networking</h3>
+              <p>
+                Answer on any IP inside <code>10.10.0.0/16</code> via Linux local route + <code>LocalAddr()</code> dispatch,
+                or embed <code>wireguard-go</code> + gVisor userspace netstack so Windows hosts reach mock devices natively.
+              </p>
+              <div class="pillar-tags">
+                <span>10.10.0.0/16</span>
+                <span>wireguard-go</span>
+                <span>Fallback Ports</span>
+              </div>
+            </article>
+
+            <article class="pillar-card reticle-box">
+              <div class="pillar-num mono">P03</div>
+              <h3>Control Plane &amp; Chaos Engine</h3>
+              <p>
+                Orchestrate tests through <code>/_admin</code> on <code>:9090</code>: wipe state, load YAML scenarios,
+                inject per-twin latency or HTTP <code>429</code>/<code>500</code>/packet drops, snapshot/rollback, and assert on audit trails.
+              </p>
+              <div class="pillar-tags">
+                <span>/_admin/seed</span>
+                <span>/_admin/faults</span>
+                <span>/_admin/audit</span>
+              </div>
+            </article>
+
+            <article class="pillar-card reticle-box">
+              <div class="pillar-num mono">P04</div>
+              <h3>SQLite to PostgreSQL Persistence</h3>
+              <p>
+                Zero-dependency pure-Go SQLite WAL locally, switching to PostgreSQL via <code>SIMVERSE_DSN</code>.
+                UUIDv7 keys, RFC3339 UTC timestamps, and atomic cross-twin snapshots keep every test deterministic.
+              </p>
+              <div class="pillar-tags">
+                <span>modernc/sqlite</span>
+                <span>pgx/v5</span>
+                <span>UUIDv7</span>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Simulated Twins Matrix -->
+      <section class="section" id="twins">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">03 // Built-In v0.1 Twins</span>
+            <h2>Stateful behavioral clones across SaaS and L4 network gear</h2>
+            <p>
+              Every twin implements a clean Go interface (<code>SaaSTwin</code> or <code>DeviceTwin</code>) and persists
+              mutations in the shared store&mdash;so actions taken over one protocol immediately appear in every other protocol.
+            </p>
+          </div>
+
+          <div class="twin-grid">
+            <article class="twin-card">
+              <div class="twin-top">
+                <span class="twin-kind saas">SAAS // HTTPS</span>
+                <code class="twin-addr">github.simverse</code>
+              </div>
+              <h3>GitHub Twin</h3>
+              <p>Repositories, issues, comments, pull requests &amp; merges, collaborator removal, PAT revocation, and real outbound HTTP webhook delivery.</p>
+              <a class="twin-link" href="./docs/twins/github/">View GitHub Twin Spec &rarr;</a>
+            </article>
+
+            <article class="twin-card">
+              <div class="twin-top">
+                <span class="twin-kind saas">SAAS // HTTPS</span>
+                <code class="twin-addr">jira.simverse</code>
+              </div>
+              <h3>Jira Twin</h3>
+              <p>Projects, issues, comments, workflow transitions (<code>To Do</code> &rarr; <code>In Progress</code> &rarr; <code>Done</code>), and JQL query filtering.</p>
+              <a class="twin-link" href="./docs/twins/jira/">View Jira Twin Spec &rarr;</a>
+            </article>
+
+            <article class="twin-card">
+              <div class="twin-top">
+                <span class="twin-kind saas">SAAS // HTTPS</span>
+                <code class="twin-addr">slack.simverse</code>
+              </div>
+              <h3>Slack Twin</h3>
+              <p>Channels, <code>chat.postMessage</code> / update / delete, history queries, user session revocation, and inspectable event subscriptions.</p>
+              <a class="twin-link" href="./docs/twins/slack/">View Slack Twin Spec &rarr;</a>
+            </article>
+
+            <article class="twin-card">
+              <div class="twin-top">
+                <span class="twin-kind device">DEVICE // XML + SSH</span>
+                <code class="twin-addr">10.10.0.1 &middot; fw01</code>
+              </div>
+              <h3>Palo Alto PAN-OS Firewall</h3>
+              <p>PAN-OS XML API (<code>keygen</code>, <code>op</code>, <code>config set/delete</code>, <code>commit</code>) synchronized live with an interactive mock SSH CLI on <code>:22</code>.</p>
+              <a class="twin-link" href="./docs/twins/paloalto/">View Palo Alto Twin Spec &rarr;</a>
+            </article>
+
+            <article class="twin-card">
+              <div class="twin-top">
+                <span class="twin-kind device">DEVICE // SSH + SNMP</span>
+                <code class="twin-addr">10.10.0.2 &middot; sw01</code>
+              </div>
+              <h3>Cisco IOS Switch / Router</h3>
+              <p>Interactive IOS SSH CLI (<code>conf t</code>, <code>shutdown</code>, ACLs) wired directly into a live SNMPv2c responder (<code>:161</code>) reflecting interface state.</p>
+              <a class="twin-link" href="./docs/twins/cisco-ios/">View Cisco IOS Twin Spec &rarr;</a>
+            </article>
+
+            <article class="twin-card twin-card-ext">
+              <div class="twin-top">
+                <span class="twin-kind ext">EXTENSIBLE // GO</span>
+                <code class="twin-addr">internal/twins/</code>
+              </div>
+              <h3>Author Your Own Twin</h3>
+              <p>Implement <code>SaaSTwin</code> or <code>DeviceTwin</code> and inherit dynamic TLS, Split-DNS, fault injection, snapshots, and audit logging automatically.</p>
+              <a class="twin-link" href="./docs/twins/custom-twins/">Twin Authoring Guide &rarr;</a>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Side-by-side Code & Control Plane Compare -->
+      <section class="section" id="config">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">04 // Scenarios, Interfaces &amp; Control Plane</span>
+            <h2>Declarative YAML scenarios. Clean Go plugin contracts.</h2>
+            <p>
+              Seed entire multi-service security incidents in one POST request, then query or assert against the exact traffic your tooling produced.
+            </p>
+          </div>
+
+          <div class="code-split">
+            <div class="code-box">
+              <div class="code-bar">
+                <div class="code-tabs" role="tablist">
+                  <button type="button" class="code-tab active" data-left="scenario">incident-response.yaml</button>
+                  <button type="button" class="code-tab" data-left="interfaces">registry.go</button>
+                  <button type="button" class="code-tab" data-left="compose">docker-compose.yml</button>
+                </div>
+              </div>
+              <pre class="code-pre" id="code-left"></pre>
+            </div>
+
+            <div class="code-box">
+              <div class="code-bar">
+                <div class="code-tabs" role="tablist">
+                  <button type="button" class="code-tab active" data-right="admin">/_admin API</button>
+                  <button type="button" class="code-tab" data-right="wg">wg-client.conf</button>
+                  <button type="button" class="code-tab" data-right="verify">Live CLI / curl</button>
+                </div>
+              </div>
+              <pre class="code-pre" id="code-right"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quickstart & Docs Gateway -->
+      <section class="section" id="quickstart">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">05 // Deploy &amp; Onboard</span>
+            <h2>From zero to a full virtual cyber-range in four commands</h2>
+            <p>Launch the container, attach Split-DNS + TLS trust, activate WireGuard for <code>10.10.0.0/16</code>, and start running tests.</p>
+          </div>
+
+          <div class="qs-box reticle-box">
+            <div class="qs-tabs" role="tablist">
+              <button type="button" class="qs-tab active" data-qs="docker">1. Boot Container</button>
+              <button type="button" class="qs-tab" data-qs="windows">2. Windows NRPT + CA</button>
+              <button type="button" class="qs-tab" data-qs="wireguard">3. WireGuard Subnet</button>
+              <button type="button" class="qs-tab" data-qs="test">4. Seed, Test &amp; Reset</button>
+            </div>
+            <div class="qs-body">
+              <pre class="qs-pre" id="qs-code"></pre>
+              <button type="button" class="btn btn-outline btn-sm" data-copy-target="qs-code">Copy Commands</button>
+            </div>
+          </div>
+
+          <!-- Docs Gateway -->
+          <div class="docs-gateway">
+            <div class="docs-gw-head">
+              <div>
+                <span class="eyebrow">Compiled Documentation</span>
+                <h2>Dive into the Simverse Docs</h2>
+              </div>
+              <a class="btn btn-volt btn-lg" href="./docs/">
+                Open Full Docs Index
+                <span aria-hidden="true">&rarr;</span>
+              </a>
+            </div>
+
+            <div class="docs-grid">
+              <a class="doc-card" href="./docs/learn/getting-started/">
+                <h3>Getting Started <span>&rarr;</span></h3>
+                <p>Run <code>simversed</code> natively or in Docker, inspect twins, and execute your first seeded scenario.</p>
+              </a>
+              <a class="doc-card" href="./docs/learn/host-onboarding/">
+                <h3>Windows &amp; Linux Onboarding <span>&rarr;</span></h3>
+                <p>Configure Split-DNS via Windows NRPT, trust the auto-generated Root CA, and connect WireGuard.</p>
+              </a>
+              <a class="doc-card" href="./docs/operate/control-plane/">
+                <h3>Control Plane (/_admin) <span>&rarr;</span></h3>
+                <p>Master <code>reset</code>, <code>seed</code>, <code>faults</code>, <code>snapshot</code>/<code>rollback</code>, and <code>audit</code> assertions.</p>
+              </a>
+              <a class="doc-card" href="./docs/operate/virtual-networking/">
+                <h3>Virtual Networking (10.10.0.0/16) <span>&rarr;</span></h3>
+                <p>Compare Tier 1 Linux local routes against Tier 2 embedded <code>wireguard-go</code> + gVisor netstack.</p>
+              </a>
+              <a class="doc-card" href="./docs/twins/paloalto/">
+                <h3>Palo Alto &amp; Cisco Device Twins <span>&rarr;</span></h3>
+                <p>Automate PAN-OS XML API + SSH rules and verify live Cisco IOS port isolation via SNMPv2c.</p>
+              </a>
+              <a class="doc-card" href="./docs/reference/specification/">
+                <h3>Working Specification (v0.1) <span>&rarr;</span></h3>
+                <p>Review the reference architecture, Go plugin interfaces, persistence discipline, and deployment layout.</p>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div>
+          <a class="brand" href="#top" style="font-size:0.95rem;">
+            <span class="brand-word">SIMVERSE</span>
+            <span class="brand-tag">v0.1</span>
+          </a>
+          <p class="footer-note">
+            Lightweight deterministic SaaS &amp; network device simulation engine &mdash; built for zero-blast-radius automation testing.
+          </p>
+        </div>
+
+        <nav class="footer-links" aria-label="Footer links">
+          <a href="./docs/">Docs</a>
+          <a href="./docs/learn/getting-started/">Getting Started</a>
+          <a href="./docs/operate/control-plane/">/_admin API</a>
+          <a href="./docs/twins/custom-twins/">Custom Twins</a>
+          <a href="./docs/reference/specification/">Specification</a>
+          <a href="https://github.com/dustinnoe/simverse" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">Copied to clipboard</div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

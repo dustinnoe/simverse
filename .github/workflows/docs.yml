@@ -1,0 +1,41 @@
+name: Docs & Static Site CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "landing/**"
+      - "scenarios/**"
+      - "mkdocs.yml"
+      - "requirements-docs.txt"
+      - "scripts/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "landing/**"
+      - "scenarios/**"
+      - "mkdocs.yml"
+      - "requirements-docs.txt"
+      - "scripts/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+jobs:
+  validate-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install documentation dependencies
+        run: python -m pip install -r requirements-docs.txt
+
+      - name: Validate docs, scenarios, and build static site bundle
+        run: |
+          python scripts/check_docs.py
+          python scripts/build_site.py

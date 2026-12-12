@@ -1,0 +1,10 @@
+Mermaid browser bundle
+Version: 12.3.0
+Package: https://registry.npmjs.org/mermaid/-/mermaid-12.3.0.tgz
+Package integrity: sha512-4113TdXeLAsMruJ79OpFL5O8+LTFXhQqZ260rF3tgUmiNAtRm4Uume04I+65PRN6yZ69J4f8rVYWW8zRk65UYw==
+Vendored file: mermaid-12.3.0.min.js
+Vendored file SHA-256: 336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3
+License file: LICENSE.mermaid.txt
+License file SHA-256: ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80
+
+The exact browser bundle is loaded locally by mkdocs.yml. It is vendored so diagrams work without a CDN or network connection.

@@ -1,0 +1,124 @@
+name: default-lab
+description: Baseline Simverse lab environment with GitHub, Jira, Slack, Palo Alto firewall (10.10.0.1), and Cisco IOS switch (10.10.0.2).
+reset_first: true
+
+saas:
+  github:
+    repos:
+      - owner: acme
+        name: security-playbooks
+        description: Automated incident response playbooks
+        private: true
+        collaborators: [alice, bob, svc-ci]
+      - owner: acme
+        name: payments-api
+        description: Core payment processing service
+        private: true
+        collaborators: [alice, carol]
+    issues:
+      - repo: acme/payments-api
+        title: Rotate staging webhook signing secret
+        body: Scheduled quarterly rotation.
+        state: open
+        labels: [security, maintenance]
+        assignee: alice
+    tokens:
+      - id: tok-ci-001
+        owner: svc-ci
+        token: ghp_sim_ci_deploy_token_9910
+        scopes: [repo, workflow]
+
+  jira:
+    projects:
+      - key: SEC
+        name: Security Operations
+        lead: alice
+      - key: OPS
+        name: Infrastructure Operations
+        lead: bob
+    issues:
+      - key: SEC-101
+        project_key: SEC
+        summary: Audit perimeter firewall egress rules
+        description: Review outbound policies on fw01.net.simverse.
+        issue_type: Task
+        status: To Do
+        priority: Medium
+        assignee: alice
+        labels: [firewall, audit]
+
+  slack:
+    channels:
+      - id: C00000001
+        name: secops
+        topic: Security Operations & Automated Alerts
+      - id: C00000002
+        name: engineering
+        topic: General engineering coordination
+    users:
+      - id: U00000001
+        name: simverse-bot
+        real_name: Simverse Automation Bot
+        email: bot@acme.simverse
+      - id: U00000002
+        name: alice
+        real_name: Alice Chen
+        email: alice@acme.simverse
+      - id: U00000003
+        name: bob
+        real_name: Bob Martinez
+        email: bob@acme.simverse
+    messages:
+      - channel: secops
+        user: U00000002
+        text: "Simverse default lab initialized. Ready for automation runs."
+
+devices:
+  - id: fw01
+    vendor: paloalto
+    ip: 10.10.0.1
+    hostname: fw01.net.simverse
+    config:
+      model: PA-3420
+      version: 11.1.2-h3
+      api_key: SIMVERSE_PANOS_API_KEY
+      rules:
+        - name: allow-outbound-web
+          from: trust
+          to: untrust
+          source: 10.10.0.0/16
+          destination: any
+          application: web-browsing
+          action: allow
+        - name: allow-dns-egress
+          from: trust
+          to: untrust
+          source: 10.10.0.0/16
+          destination: any
+          application: dns
+          action: allow
+
+  - id: sw01
+    vendor: cisco_ios
+    ip: 10.10.0.2
+    hostname: sw01.net.simverse
+    config:
+      model: WS-C3850-24P
+      ios_version: 15.2(7)E8
+      community: public
+      interfaces:
+        - index: 1
+          name: GigabitEthernet1/0/1
+          ip_address: 10.10.0.2
+          admin_up: true
+          description: Uplink-to-fw01
+        - index: 2
+          name: GigabitEthernet1/0/2
+          ip_address: unassigned
+          admin_up: true
+          description: Workstation-04-VLAN10
+        - index: 3
+          name: GigabitEthernet1/0/3
+          ip_address: unassigned
+          admin_up: false
+          description: Spare-Access-Port

@@ -1,0 +1,88 @@
+site_name: Simverse Docs
+site_url: https://simverse.dev/docs/
+site_description: Operator guides, twin references, and architecture documentation for Simverse — the single-binary SaaS and network device simulation engine.
+docs_dir: docs
+site_dir: site/docs
+strict: true
+use_directory_urls: true
+
+theme:
+  variant: modern
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.path
+    - navigation.top
+    - toc.follow
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+extra:
+  polyfills:
+    - assets/vendor/mermaid/mermaid-12.3.0.min.js
+
+extra_css:
+  - assets/stylesheets/extra.css
+
+validation:
+  invalid_links: true
+  invalid_link_anchors: true
+
+nav:
+  - Simverse Docs: index.md
+  - Start Here:
+      - Getting Started: learn/getting-started.md
+      - Architecture & Core Concepts: learn/architecture.md
+      - Single-Container Docker Deployment: learn/docker-deployment.md
+      - Windows & Linux Host Onboarding: learn/host-onboarding.md
+  - Simulated Twins:
+      - GitHub SaaS Twin: twins/github.md
+      - Jira SaaS Twin: twins/jira.md
+      - Slack SaaS Twin: twins/slack.md
+      - Palo Alto PAN-OS Firewall Twin: twins/paloalto.md
+      - Cisco IOS Switch/Router Twin: twins/cisco-ios.md
+      - Writing Custom Twins (Go API): twins/custom-twins.md
+  - Orchestration & Operations:
+      - Scenarios & Seeding: operate/scenarios.md
+      - Control Plane (/_admin) & Audit: operate/control-plane.md
+      - Fault Injection & Chaos Testing: operate/fault-injection.md
+      - Virtual Networking & WireGuard: operate/virtual-networking.md
+      - Persistence & Snapshots: operate/persistence.md
+  - Reference:
+      - Configuration & Environment Variables: reference/configuration.md
+      - Working Specification (v0.1): reference/specification.md
+      - Glossary: reference/glossary.md
