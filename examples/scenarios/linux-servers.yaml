@@ -1,0 +1,108 @@
+name: linux-servers
+description: Two lightweight stateful Linux hosts (web01 running Ubuntu 24.04 with nginx, db01 running RHEL 9 with PostgreSQL) alongside fw01 and sw01. Works both over dedicated virtual IPs (Docker/WireGuard) and localhost fallback ports.
+reset_first: true
+
+devices:
+  - id: fw01
+    vendor: paloalto
+    ip: 10.10.0.1
+    hostname: fw01.net.simverse
+    config:
+      model: PA-3420
+      version: 11.1.2-h3
+      api_key: SIMVERSE_PANOS_API_KEY
+
+  - id: sw01
+    vendor: cisco_ios
+    ip: 10.10.0.2
+    hostname: sw01.net.simverse
+    config:
+      model: WS-C3850-24P
+      ios_version: 15.2(7)E8
+      community: public
+
+  - id: web01
+    vendor: linux
+    ip: 10.10.0.20
+    hostname: web01.prod.simverse
+    config:
+      os_profile: ubuntu_24_04
+      users:
+        - username: root
+          password: simverse
+          groups: [root]
+        - username: ops
+          password: OpsPassword123!
+          groups: [ops, sudo]
+        - username: deploy
+          password: DeployPassword123!
+          groups: [deploy]
+      services:
+        - name: nginx
+          description: A high performance web server and reverse proxy
+          active: active
+          enabled: enabled
+          pid: 1204
+      packages:
+        - name: nginx
+          version: 1.24.0-2ubuntu7.1
+          description: small, powerful, scalable web/proxy server
+      processes:
+        - pid: 1204
+          user: www-data
+          command: "nginx: master process /usr/sbin/nginx -g daemon on;"
+        - pid: 2450
+          user: deploy
+          command: "/usr/bin/python3 /opt/webapp/worker.py"
+      listening_ports:
+        - proto: tcp
+          addr: 0.0.0.0
+          port: 443
+          process: nginx
+          pid: 1204
+      files:
+        - path: /etc/nginx/sites-enabled/default
+          content: |
+            server {
+                listen 443 ssl;
+                server_name web01.prod.simverse;
+                location / { proxy_pass http://127.0.0.1:8080; }
+            }
+        - path: /opt/webapp/config.env
+          content: |
+            APP_ENV=production
+            DB_HOST=db01.prod.simverse
+
+  - id: db01
+    vendor: linux
+    ip: 10.10.0.21
+    hostname: db01.prod.simverse
+    config:
+      os_profile: rhel_9
+      users:
+        - username: root
+          password: simverse
+          groups: [root]
+        - username: dba
+          password: DbaPassword123!
+          groups: [dba, wheel]
+      services:
+        - name: postgresql
+          description: PostgreSQL database server
+          active: active
+          enabled: enabled
+          pid: 1510
+      packages:
+        - name: postgresql-server
+          version: 15.8-1.el9_4
+          description: The programs needed to create and run a PostgreSQL server
+      processes:
+        - pid: 1510
+          user: postgres
+          command: "/usr/bin/postgres -D /var/lib/pgsql/data"
+      listening_ports:
+        - proto: tcp
+          addr: 127.0.0.1
+          port: 5432
+          process: postgres
+          pid: 1510

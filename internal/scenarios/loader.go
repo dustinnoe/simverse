@@ -11,7 +11,9 @@ import (
 	"github.com/dustinnoe/simverse/internal/core"
 	"github.com/dustinnoe/simverse/internal/store"
 	"github.com/dustinnoe/simverse/internal/twins/devices/cisco_ios"
+	"github.com/dustinnoe/simverse/internal/twins/devices/linux"
 	"github.com/dustinnoe/simverse/internal/twins/devices/paloalto"
+	"github.com/dustinnoe/simverse/internal/twins/devices/windows"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,7 +30,7 @@ type Scenario struct {
 // DeviceSpec configures a network device twin inside a scenario.
 type DeviceSpec struct {
 	ID       string         `yaml:"id" json:"id"`
-	Vendor   string         `yaml:"vendor" json:"vendor"` // paloalto | cisco_ios
+	Vendor   string         `yaml:"vendor" json:"vendor"` // paloalto | cisco_ios | linux | windows
 	IP       string         `yaml:"ip" json:"ip"`
 	Hostname string         `yaml:"hostname,omitempty" json:"hostname,omitempty"`
 	Config   map[string]any `yaml:"config,omitempty" json:"config,omitempty"`
@@ -116,6 +118,9 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 		}
 		seededDevices = append(seededDevices, dev.ID())
 	}
+	if len(seededDevices) > 0 {
+		l.registry.NotifyDevicesChanged()
+	}
 
 	if l.faults != nil {
 		for _, rule := range sc.Faults {
@@ -150,6 +155,10 @@ func (l *Loader) instantiateDevice(spec DeviceSpec) (core.DeviceTwin, error) {
 		return paloalto.New(spec.ID, ip, host, l.store), nil
 	case "cisco_ios", "cisco", "ios":
 		return cisco_ios.New(spec.ID, ip, host, l.store), nil
+	case "windows", "win", "win10", "win11", "windows_client":
+		return windows.New(spec.ID, ip, host, l.store), nil
+	case "linux", "ubuntu", "debian", "rhel", "centos", "rocky", "alpine":
+		return linux.New(spec.ID, ip, host, l.store), nil
 	default:
 		return nil, fmt.Errorf("unsupported device vendor %q for device %q", spec.Vendor, spec.ID)
 	}

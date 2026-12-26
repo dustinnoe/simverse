@@ -1,4 +1,4 @@
-name: Docs & Static Site CI
+name: Docs & Static Site CI/CD
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
     paths:
       - "docs/**"
       - "landing/**"
-      - "scenarios/**"
+      - "examples/scenarios/**"
       - "mkdocs.yml"
       - "requirements-docs.txt"
       - "scripts/**"
@@ -15,12 +15,20 @@ on:
     paths:
       - "docs/**"
       - "landing/**"
-      - "scenarios/**"
+      - "examples/scenarios/**"
       - "mkdocs.yml"
       - "requirements-docs.txt"
       - "scripts/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate-docs:
@@ -39,3 +47,32 @@ jobs:
         run: |
           python scripts/check_docs.py
           python scripts/build_site.py
+
+      - name: Upload built site artifact
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: simverse-site
+          path: site/
+          retention-days: 1
+
+  deploy-cloudflare:
+    name: Deploy to simverse.dev (Cloudflare Pages)
+    runs-on: ubuntu-latest
+    needs: validate-docs
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built site artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: simverse-site
+          path: site/
+
+      - name: Deploy site to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy site --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'simverse' }} --branch=main --commit-dirty=true

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,12 +34,78 @@ type DeviceTwin interface {
 	Reset(ctx context.Context) error
 }
 
+// SMBTwin is an optional DeviceTwin capability for handling SMB2/3 (:445) connections.
+type SMBTwin interface {
+	HandleSMB(ctx context.Context, conn net.Conn) error
+}
+
+// WinRMTwin is an optional DeviceTwin capability for handling WinRM HTTP (:5985) and HTTPS (:5986).
+type WinRMTwin interface {
+	HandleWinRM(w http.ResponseWriter, r *http.Request)
+}
+
+// DCOMTwin is an optional DeviceTwin capability for handling MS-DCOM Endpoint Mapper (:135)
+// and dynamic WMI/DCOM object server (:49152) connections.
+type DCOMTwin interface {
+	HandleDCOM(ctx context.Context, conn net.Conn, port int) error
+}
+
+// DedicatedIPTwin indicates that a device twin must only be exposed on its own dedicated
+// virtual IP address (standard ports) and must never allocate localhost alternate fallback ports.
+type DedicatedIPTwin interface {
+	DedicatedIPOnly() bool
+}
+
+// PortPolicyTwin lets a DeviceTwin dynamically control which protocol listeners are active.
+// Supported protocol names: "ssh", "snmp", "https", "smb", "winrm_http", "winrm_https".
+type PortPolicyTwin interface {
+	ServiceEnabled(proto string) bool
+}
+
+// ServiceChangeNotifier lets a DeviceTwin trigger listener re-synchronization whenever
+// a service (such as OpenSSH sshd) is started, stopped, installed, or removed at runtime.
+type ServiceChangeNotifier interface {
+	SetServiceChangeHook(fn func())
+}
+
+// DeviceServiceEnabled returns whether dev should listen on the given protocol.
+func DeviceServiceEnabled(dev DeviceTwin, proto string) bool {
+	if pp, ok := dev.(PortPolicyTwin); ok {
+		return pp.ServiceEnabled(proto)
+	}
+	switch proto {
+	case "ssh", "snmp", "https":
+		return true
+	case "smb":
+		_, ok := dev.(SMBTwin)
+		return ok
+	case "winrm_http", "winrm_https":
+		_, ok := dev.(WinRMTwin)
+		return ok
+	case "dcom_epmap", "dcom_wmi":
+		_, ok := dev.(DCOMTwin)
+		return ok
+	default:
+		return false
+	}
+}
+
+// IsDedicatedIPOnly reports whether dev refuses localhost alternate fallback ports.
+func IsDedicatedIPOnly(dev DeviceTwin) bool {
+	if d, ok := dev.(DedicatedIPTwin); ok {
+		return d.DedicatedIPOnly()
+	}
+	return false
+}
+
 // DeviceSummary describes a registered DeviceTwin for /_admin/twins.
 type DeviceSummary struct {
 	ID            string            `json:"id"`
 	Vendor        string            `json:"vendor"`
 	IP            string            `json:"ip"`
 	Hostname      string            `json:"hostname"`
+	DedicatedIP   bool              `json:"dedicated_ip_only,omitempty"`
+	ActivePorts   map[string]int    `json:"active_ports,omitempty"`
 	FallbackPorts map[string]string `json:"fallback_ports,omitempty"`
 }
 
@@ -59,6 +126,7 @@ type Registry struct {
 	devicesByIP   map[netip.Addr]DeviceTwin
 	devicesByHost map[string]DeviceTwin
 	fallbackPorts map[string]map[string]string // deviceID -> proto -> "127.0.0.1:port"
+	observers     []func()
 }
 
 // NewRegistry creates an empty twin registry bound to the configured TLD.
@@ -100,9 +168,6 @@ func (r *Registry) RegisterSaaS(t SaaSTwin) error {
 
 // RegisterDevice registers or updates a network DeviceTwin by ID, IP, and Hostname.
 func (r *Registry) RegisterDevice(d DeviceTwin) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	id := strings.ToLower(strings.TrimSpace(d.ID()))
 	if id == "" {
 		return fmt.Errorf("device twin id must not be empty")
@@ -110,6 +175,8 @@ func (r *Registry) RegisterDevice(d DeviceTwin) error {
 	if !d.IP().IsValid() {
 		return fmt.Errorf("device twin %q has invalid IP", id)
 	}
+
+	r.mu.Lock()
 	// Clean up previous IP/host mapping if replacing an existing ID.
 	if prev, ok := r.devicesByID[id]; ok {
 		delete(r.devicesByIP, prev.IP())
@@ -120,7 +187,37 @@ func (r *Registry) RegisterDevice(d DeviceTwin) error {
 	if h := normalizeHost(d.Hostname()); h != "" {
 		r.devicesByHost[h] = d
 	}
+	if notifier, ok := d.(ServiceChangeNotifier); ok {
+		notifier.SetServiceChangeHook(r.NotifyDevicesChanged)
+	}
+	observers := slices.Clone(r.observers)
+	r.mu.Unlock()
+
+	for _, fn := range observers {
+		fn()
+	}
 	return nil
+}
+
+// AddDeviceObserver registers a callback invoked whenever devices are added or toggle services.
+func (r *Registry) AddDeviceObserver(fn func()) {
+	if fn == nil {
+		return
+	}
+	r.mu.Lock()
+	r.observers = append(r.observers, fn)
+	r.mu.Unlock()
+}
+
+// NotifyDevicesChanged notifies all registered observers (e.g., NetRouter, WireGuardServer)
+// to reconcile per-device listeners with current service state.
+func (r *Registry) NotifyDevicesChanged() {
+	r.mu.RLock()
+	observers := slices.Clone(r.observers)
+	r.mu.RUnlock()
+	for _, fn := range observers {
+		fn()
+	}
 }
 
 // SetDeviceFallbackPort records a localhost fallback address for a device protocol.
@@ -231,11 +328,29 @@ func (r *Registry) Summaries() ([]SaaSSummary, []DeviceSummary) {
 				fb[k] = v
 			}
 		}
+		active := make(map[string]int)
+		standardPorts := map[string]int{
+			"ssh":         22,
+			"dcom_epmap":  135,
+			"snmp":        161,
+			"https":       443,
+			"smb":         445,
+			"winrm_http":  5985,
+			"winrm_https": 5986,
+			"dcom_wmi":    49152,
+		}
+		for proto, port := range standardPorts {
+			if DeviceServiceEnabled(d, proto) {
+				active[proto] = port
+			}
+		}
 		devs = append(devs, DeviceSummary{
 			ID:            d.ID(),
 			Vendor:        d.Vendor(),
 			IP:            d.IP().String(),
 			Hostname:      d.Hostname(),
+			DedicatedIP:   IsDedicatedIPOnly(d),
+			ActivePorts:   active,
 			FallbackPorts: fb,
 		})
 	}
@@ -256,6 +371,7 @@ func (r *Registry) ResetAll(ctx context.Context) error {
 			return fmt.Errorf("reset device twin %s: %w", d.ID(), err)
 		}
 	}
+	r.NotifyDevicesChanged()
 	return nil
 }
 

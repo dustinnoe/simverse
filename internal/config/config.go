@@ -27,37 +27,44 @@ type Config struct {
 	EnableWG       bool
 	WGListenPort   int
 	WGEndpoint     string
-	DeviceSSHPort  int
-	DeviceSNMPPort int
-	DeviceHTTPPort int
-	DeviceBasePort int // Port-offset fallback base on 127.0.0.1 when NET_ADMIN is unavailable
-	LogLevel       string
+	DeviceSSHPort        int
+	DeviceSNMPPort       int
+	DeviceHTTPPort       int
+	DeviceSMBPort        int
+	DeviceWinRMHTTPPort  int
+	DeviceWinRMHTTPSPort int
+	DeviceBasePort       int // Port-offset fallback base on 127.0.0.1 when NET_ADMIN is unavailable
+	LogLevel             string
+	ShowVersion          bool
 }
 
 // Default returns the default configuration matching the v0.1 working specification.
 func Default() Config {
 	return Config{
-		TLD:            "simverse",
-		DeviceCIDR:     netip.MustParsePrefix("10.10.0.0/16"),
-		DSN:            "sqlite://./var/simverse/state.db",
-		DataDir:        "./var/simverse",
-		ScenarioPath:   "",
-		HTTPAddr:       ":8080",
-		HTTPSAddr:      ":8443",
-		AdminAddr:      ":9090",
-		DNSAddr:        ":53",
-		DNSUpstream:    "",
-		DNSIngressIP:   "127.0.0.1",
-		EnableDNS:      true,
-		EnableNetRoute: true,
-		EnableWG:       true,
-		WGListenPort:   51820,
-		WGEndpoint:     "127.0.0.1:51820",
-		DeviceSSHPort:  22,
-		DeviceSNMPPort: 161,
-		DeviceHTTPPort: 443,
-		DeviceBasePort: 22000,
-		LogLevel:       "info",
+		TLD:                  "simverse",
+		DeviceCIDR:           netip.MustParsePrefix("10.10.0.0/16"),
+		DSN:                  "sqlite://./var/simverse/state.db",
+		DataDir:              "./var/simverse",
+		ScenarioPath:         "",
+		HTTPAddr:             ":8080",
+		HTTPSAddr:            ":8443",
+		AdminAddr:            ":9090",
+		DNSAddr:              ":53",
+		DNSUpstream:          "",
+		DNSIngressIP:         "127.0.0.1",
+		EnableDNS:            true,
+		EnableNetRoute:       true,
+		EnableWG:             true,
+		WGListenPort:         51820,
+		WGEndpoint:           "127.0.0.1:51820",
+		DeviceSSHPort:        22,
+		DeviceSNMPPort:       161,
+		DeviceHTTPPort:       443,
+		DeviceSMBPort:        445,
+		DeviceWinRMHTTPPort:  5985,
+		DeviceWinRMHTTPSPort: 5986,
+		DeviceBasePort:       22000,
+		LogLevel:             "info",
 	}
 }
 
@@ -165,6 +172,7 @@ func Load(args []string) (Config, error) {
 	fs.StringVar(&cfg.WGEndpoint, "wg-endpoint", cfg.WGEndpoint, "Public endpoint advertised in /_admin/wg-client.conf")
 	fs.IntVar(&cfg.DeviceBasePort, "device-base-port", cfg.DeviceBasePort, "Fallback localhost base port when NET_ADMIN is unavailable")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "Log level (debug, info, warn, error)")
+	fs.BoolVar(&cfg.ShowVersion, "version", false, "Print version information and exit")
 
 	if err := fs.Parse(args); err != nil {
 		return cfg, err

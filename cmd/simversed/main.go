@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -21,13 +23,22 @@ import (
 	"github.com/dustinnoe/simverse/internal/twins/saas/github"
 	"github.com/dustinnoe/simverse/internal/twins/saas/jira"
 	"github.com/dustinnoe/simverse/internal/twins/saas/slack"
+	"github.com/dustinnoe/simverse/internal/version"
 )
 
 func main() {
 	cfg, err := config.Load(os.Args[1:])
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
 		slog.Error("failed to load configuration", "err", err)
 		os.Exit(1)
+	}
+
+	if cfg.ShowVersion {
+		fmt.Println(version.String())
+		return
 	}
 
 	logger := newLogger(cfg.LogLevel)
@@ -35,6 +46,7 @@ func main() {
 	defer stop()
 
 	logger.Info("starting simversed",
+		"version", version.Version,
 		"tld", "*."+cfg.TLD,
 		"device_cidr", cfg.DeviceCIDR.String(),
 		"dsn", cfg.DSN,
@@ -101,6 +113,9 @@ func main() {
 		SSHPort:        cfg.DeviceSSHPort,
 		SNMPPort:       cfg.DeviceSNMPPort,
 		HTTPSPort:      cfg.DeviceHTTPPort,
+		SMBPort:        cfg.DeviceSMBPort,
+		WinRMHTTPPort:  cfg.DeviceWinRMHTTPPort,
+		WinRMHTTPSPort: cfg.DeviceWinRMHTTPSPort,
 		BasePort:       cfg.DeviceBasePort,
 	}, registry, faults, st, ca, logger)
 	if err := netRouter.Start(ctx); err != nil {
@@ -110,14 +125,17 @@ func main() {
 
 	// 6. Tier 2 Embedded Userspace WireGuard + gVisor Netstack
 	wgSrv, err := core.NewWireGuardServer(core.WGConfig{
-		Enabled:    cfg.EnableWG,
-		ListenPort: cfg.WGListenPort,
-		Endpoint:   cfg.WGEndpoint,
-		DeviceCIDR: cfg.DeviceCIDR,
-		DataDir:    cfg.DataDir,
-		SSHPort:    cfg.DeviceSSHPort,
-		SNMPPort:   cfg.DeviceSNMPPort,
-		HTTPSPort:  cfg.DeviceHTTPPort,
+		Enabled:        cfg.EnableWG,
+		ListenPort:     cfg.WGListenPort,
+		Endpoint:       cfg.WGEndpoint,
+		DeviceCIDR:     cfg.DeviceCIDR,
+		DataDir:        cfg.DataDir,
+		SSHPort:        cfg.DeviceSSHPort,
+		SNMPPort:       cfg.DeviceSNMPPort,
+		HTTPSPort:      cfg.DeviceHTTPPort,
+		SMBPort:        cfg.DeviceSMBPort,
+		WinRMHTTPPort:  cfg.DeviceWinRMHTTPPort,
+		WinRMHTTPSPort: cfg.DeviceWinRMHTTPSPort,
 	}, registry, netRouter, ca, logger)
 	if err != nil {
 		logger.Warn("failed to initialize WireGuard server", "err", err)

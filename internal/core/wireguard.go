@@ -25,14 +25,20 @@ import (
 
 // WGConfig configures the embedded userspace WireGuard + gVisor netstack server.
 type WGConfig struct {
-	Enabled    bool
-	ListenPort int
-	Endpoint   string
-	DeviceCIDR netip.Prefix
-	DataDir    string
-	SSHPort    int
-	SNMPPort   int
-	HTTPSPort  int
+	Enabled            bool
+	ListenPort         int
+	AllowEphemeralPort bool // When true and ListenPort == 0, bind UDP :0 (useful in tests)
+	Endpoint           string
+	DeviceCIDR         netip.Prefix
+	DataDir            string
+	SSHPort            int
+	SNMPPort           int
+	HTTPSPort          int
+	SMBPort            int
+	WinRMHTTPPort      int
+	WinRMHTTPSPort     int
+	DCOMEpmapPort      int
+	DCOMWMIPort        int
 }
 
 type wgKeyMaterial struct {
@@ -51,14 +57,18 @@ type WireGuardServer struct {
 	ca        *CA
 	logger    *slog.Logger
 
-	keys      wgKeyMaterial
-	serverIP  netip.Addr
-	clientIP  netip.Addr
-	mu        sync.Mutex
-	wgDev     *device.Device
-	tnet      *netstack.Net
-	closers   []func()
-	running   bool
+	keys     wgKeyMaterial
+	serverIP netip.Addr
+	clientIP netip.Addr
+
+	mu              sync.Mutex
+	runCtx          context.Context
+	wgDev           *device.Device
+	tnet            *netstack.Net
+	boundIPs        map[netip.Addr]bool
+	activeListeners map[string]func()
+	running         bool
+	observerAdded   bool
 }
 
 // NewWireGuardServer prepares the embedded WireGuard server and loads/generates persistent keypairs.
@@ -66,7 +76,7 @@ func NewWireGuardServer(cfg WGConfig, registry *Registry, nr *NetRouter, ca *CA,
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if cfg.ListenPort == 0 {
+	if cfg.ListenPort == 0 && !cfg.AllowEphemeralPort {
 		cfg.ListenPort = 51820
 	}
 	if cfg.Endpoint == "" {
@@ -81,6 +91,21 @@ func NewWireGuardServer(cfg WGConfig, registry *Registry, nr *NetRouter, ca *CA,
 	if cfg.HTTPSPort == 0 {
 		cfg.HTTPSPort = 443
 	}
+	if cfg.SMBPort == 0 {
+		cfg.SMBPort = 445
+	}
+	if cfg.WinRMHTTPPort == 0 {
+		cfg.WinRMHTTPPort = 5985
+	}
+	if cfg.WinRMHTTPSPort == 0 {
+		cfg.WinRMHTTPSPort = 5986
+	}
+	if cfg.DCOMEpmapPort == 0 {
+		cfg.DCOMEpmapPort = 135
+	}
+	if cfg.DCOMWMIPort == 0 {
+		cfg.DCOMWMIPort = 49152
+	}
 
 	keys, err := loadOrCreateWGKeys(cfg.DataDir)
 	if err != nil {
@@ -90,14 +115,16 @@ func NewWireGuardServer(cfg WGConfig, registry *Registry, nr *NetRouter, ca *CA,
 	serverIP, clientIP := deriveTunnelIPs(cfg.DeviceCIDR)
 
 	return &WireGuardServer{
-		cfg:       cfg,
-		registry:  registry,
-		netRouter: nr,
-		ca:        ca,
-		logger:    logger,
-		keys:      keys,
-		serverIP:  serverIP,
-		clientIP:  clientIP,
+		cfg:             cfg,
+		registry:        registry,
+		netRouter:       nr,
+		ca:              ca,
+		logger:          logger,
+		keys:            keys,
+		serverIP:        serverIP,
+		clientIP:        clientIP,
+		boundIPs:        make(map[netip.Addr]bool),
+		activeListeners: make(map[string]func()),
 	}, nil
 }
 
@@ -113,6 +140,22 @@ func (w *WireGuardServer) Start(ctx context.Context) error {
 		return nil
 	}
 
+	w.mu.Lock()
+	w.runCtx = ctx
+	addObs := !w.observerAdded
+	w.observerAdded = true
+	w.mu.Unlock()
+
+	if addObs && w.registry != nil {
+		w.registry.AddDeviceObserver(func() {
+			w.SyncDevices()
+		})
+	}
+
+	return w.startNetstack(ctx)
+}
+
+func (w *WireGuardServer) startNetstack(ctx context.Context) error {
 	// Collect virtual IPs assigned to the userspace netstack: gateway + every registered DeviceTwin.
 	localAddrs := []netip.Addr{w.serverIP}
 	seen := map[netip.Addr]bool{w.serverIP: true}
@@ -158,13 +201,12 @@ func (w *WireGuardServer) Start(ctx context.Context) error {
 	w.mu.Lock()
 	w.wgDev = wgDev
 	w.tnet = tnet
+	w.boundIPs = seen
+	w.activeListeners = make(map[string]func())
 	w.running = true
 	w.mu.Unlock()
 
-	// Bind per-device protocol listeners inside the userspace netstack.
-	for _, dev := range w.registry.DeviceTwins() {
-		w.bindDeviceOnNetstack(ctx, tnet, dev)
-	}
+	w.syncListenersLocked(ctx)
 
 	w.logger.Info("embedded wireguard netstack active",
 		"udp_port", w.cfg.ListenPort,
@@ -176,17 +218,96 @@ func (w *WireGuardServer) Start(ctx context.Context) error {
 	return nil
 }
 
-func (w *WireGuardServer) bindDeviceOnNetstack(ctx context.Context, tnet *netstack.Net, dev DeviceTwin) {
-	ip := dev.IP()
-	if !ip.IsValid() {
+// SyncDevices reconciles per-device listeners on the embedded gVisor netstack.
+// If a brand-new device IP was registered after startup, the netstack is refreshed cleanly
+// so the new IP is immediately reachable on its standard ports.
+func (w *WireGuardServer) SyncDevices() {
+	w.mu.Lock()
+	if !w.running || w.tnet == nil {
+		w.mu.Unlock()
+		return
+	}
+	ctx := w.runCtx
+	needsRestart := false
+	for _, dev := range w.registry.DeviceTwins() {
+		if ip := dev.IP(); ip.IsValid() && !w.boundIPs[ip] {
+			needsRestart = true
+			break
+		}
+	}
+	w.mu.Unlock()
+
+	if needsRestart {
+		w.Shutdown()
+		if err := w.startNetstack(ctx); err != nil {
+			w.logger.Warn("failed to refresh embedded wireguard netstack for new device IP", "err", err)
+		}
 		return
 	}
 
-	// SSH (:22)
-	if sshLn, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.SSHPort))); err == nil {
-		w.mu.Lock()
-		w.closers = append(w.closers, func() { _ = sshLn.Close() })
-		w.mu.Unlock()
+	w.syncListenersLocked(ctx)
+}
+
+func (w *WireGuardServer) syncListenersLocked(ctx context.Context) {
+	desired := make(map[string]struct {
+		dev   DeviceTwin
+		proto string
+	})
+	for _, dev := range w.registry.DeviceTwins() {
+		if !dev.IP().IsValid() {
+			continue
+		}
+		for _, proto := range []string{"ssh", "smb", "winrm_http", "winrm_https", "dcom_epmap", "dcom_wmi", "https", "snmp"} {
+			if !DeviceServiceEnabled(dev, proto) {
+				continue
+			}
+			key := listenerKey(dev.ID(), dev.IP(), proto)
+			desired[key] = struct {
+				dev   DeviceTwin
+				proto string
+			}{dev: dev, proto: proto}
+		}
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.running || w.tnet == nil {
+		return
+	}
+
+	// Close disabled listeners immediately (producing genuine TCP RST on next probe).
+	for key, closer := range w.activeListeners {
+		if _, keep := desired[key]; !keep {
+			closer()
+			delete(w.activeListeners, key)
+		}
+	}
+
+	// Bind newly enabled listeners.
+	for key, item := range desired {
+		if _, exists := w.activeListeners[key]; exists {
+			continue
+		}
+		closer := w.bindProtocolOnNetstack(ctx, w.tnet, item.dev, item.proto)
+		if closer != nil {
+			w.activeListeners[key] = closer
+		}
+	}
+}
+
+func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *netstack.Net, dev DeviceTwin, proto string) func() {
+	ip := dev.IP()
+	if !ip.IsValid() {
+		return nil
+	}
+
+	switch proto {
+	case "ssh":
+		sshLn, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.SSHPort)))
+		if err != nil {
+			w.logger.Warn("wg netstack listen ssh failed", "device", dev.ID(), "ip", ip.String(), "err", err)
+			return nil
+		}
 		go func(d DeviceTwin) {
 			for {
 				c, err := sshLn.Accept()
@@ -195,31 +316,124 @@ func (w *WireGuardServer) bindDeviceOnNetstack(ctx context.Context, tnet *netsta
 				}
 				go func() {
 					defer c.Close()
-					w.netRouter.DispatchSSH(ctx, d, c)
+					if w.netRouter != nil {
+						w.netRouter.DispatchSSH(ctx, d, c)
+					} else {
+						_ = d.HandleSSH(ctx, c)
+					}
 				}()
 			}
 		}(dev)
-	}
+		return func() { _ = sshLn.Close() }
 
-	// Device HTTPS (:443)
-	if httpsLn, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.HTTPSPort))); err == nil {
+	case "smb":
+		smbDev, ok := dev.(SMBTwin)
+		if !ok {
+			return nil
+		}
+		smbLn, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.SMBPort)))
+		if err != nil {
+			w.logger.Warn("wg netstack listen smb failed", "device", dev.ID(), "ip", ip.String(), "err", err)
+			return nil
+		}
+		go func(d DeviceTwin, sd SMBTwin) {
+			for {
+				c, err := smbLn.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					if w.netRouter != nil {
+						w.netRouter.DispatchSMB(ctx, d, sd, c)
+					} else {
+						_ = sd.HandleSMB(ctx, c)
+					}
+				}()
+			}
+		}(dev, smbDev)
+		return func() { _ = smbLn.Close() }
+
+	case "dcom_epmap", "dcom_wmi":
+		dcomDev, ok := dev.(DCOMTwin)
+		if !ok {
+			return nil
+		}
+		port := w.cfg.DCOMEpmapPort
+		if proto == "dcom_wmi" {
+			port = w.cfg.DCOMWMIPort
+		}
+		dcomLn, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(port)))
+		if err != nil {
+			w.logger.Warn("wg netstack listen dcom failed", "device", dev.ID(), "ip", ip.String(), "port", port, "err", err)
+			return nil
+		}
+		go func(d DeviceTwin, dd DCOMTwin, p int) {
+			for {
+				c, err := dcomLn.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					if w.netRouter != nil {
+						w.netRouter.DispatchDCOM(ctx, d, dd, c, p)
+					} else {
+						_ = dd.HandleDCOM(ctx, c, p)
+					}
+				}()
+			}
+		}(dev, dcomDev, port)
+		return func() { _ = dcomLn.Close() }
+
+	case "winrm_http":
+		winrmDev, ok := dev.(WinRMTwin)
+		if !ok {
+			return nil
+		}
+		ln, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.WinRMHTTPPort)))
+		if err != nil {
+			w.logger.Warn("wg netstack listen winrm_http failed", "device", dev.ID(), "ip", ip.String(), "err", err)
+			return nil
+		}
 		devCopy := dev
 		srv := &http.Server{
 			Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-				w.netRouter.DispatchDeviceHTTP(devCopy, rw, r)
+				if w.netRouter != nil {
+					w.netRouter.DispatchWinRM(devCopy, winrmDev, "winrm", rw, r)
+				} else {
+					winrmDev.HandleWinRM(rw, r)
+				}
 			}),
-			ReadHeaderTimeout: 10 * time.Second,
+			ReadHeaderTimeout: 15 * time.Second,
 		}
-		var ln = httpsLn
-		var serveLn interface {
-			Close() error
-		} = httpsLn
-		w.mu.Lock()
-		w.closers = append(w.closers, func() {
+		go func() { _ = srv.Serve(ln) }()
+		return func() {
 			_ = srv.Close()
-			_ = serveLn.Close()
-		})
-		w.mu.Unlock()
+			_ = ln.Close()
+		}
+
+	case "winrm_https":
+		winrmDev, ok := dev.(WinRMTwin)
+		if !ok {
+			return nil
+		}
+		ln, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.WinRMHTTPSPort)))
+		if err != nil {
+			w.logger.Warn("wg netstack listen winrm_https failed", "device", dev.ID(), "ip", ip.String(), "err", err)
+			return nil
+		}
+		devCopy := dev
+		srv := &http.Server{
+			Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if w.netRouter != nil {
+					w.netRouter.DispatchWinRM(devCopy, winrmDev, "winrm_https", rw, r)
+				} else {
+					winrmDev.HandleWinRM(rw, r)
+				}
+			}),
+			ReadHeaderTimeout: 15 * time.Second,
+		}
 		go func() {
 			if w.ca != nil {
 				_ = srv.Serve(tls.NewListener(ln, w.ca.TLSConfig()))
@@ -227,13 +441,44 @@ func (w *WireGuardServer) bindDeviceOnNetstack(ctx context.Context, tnet *netsta
 				_ = srv.Serve(ln)
 			}
 		}()
-	}
+		return func() {
+			_ = srv.Close()
+			_ = ln.Close()
+		}
 
-	// SNMP (:161/udp)
-	if snmpConn, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.SNMPPort))); err == nil {
-		w.mu.Lock()
-		w.closers = append(w.closers, func() { _ = snmpConn.Close() })
-		w.mu.Unlock()
+	case "https":
+		httpsLn, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.HTTPSPort)))
+		if err != nil {
+			return nil
+		}
+		devCopy := dev
+		srv := &http.Server{
+			Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if w.netRouter != nil {
+					w.netRouter.DispatchDeviceHTTP(devCopy, rw, r)
+				} else {
+					devCopy.HandleHTTP(rw, r)
+				}
+			}),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			if w.ca != nil {
+				_ = srv.Serve(tls.NewListener(httpsLn, w.ca.TLSConfig()))
+			} else {
+				_ = srv.Serve(httpsLn)
+			}
+		}()
+		return func() {
+			_ = srv.Close()
+			_ = httpsLn.Close()
+		}
+
+	case "snmp":
+		snmpConn, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(ip, uint16(w.cfg.SNMPPort)))
+		if err != nil {
+			return nil
+		}
 		go func(d DeviceTwin) {
 			buf := make([]byte, 65535)
 			for {
@@ -244,14 +489,24 @@ func (w *WireGuardServer) bindDeviceOnNetstack(ctx context.Context, tnet *netsta
 				pdu := make([]byte, n)
 				copy(pdu, buf[:n])
 				go func(payload []byte) {
-					resp, err := w.netRouter.DispatchSNMP(ctx, d, raddr.String(), payload)
-					if err != nil || len(resp) == 0 {
+					var resp []byte
+					var dErr error
+					if w.netRouter != nil {
+						resp, dErr = w.netRouter.DispatchSNMP(ctx, d, raddr.String(), payload)
+					} else {
+						resp, dErr = d.HandleSNMP(ctx, payload)
+					}
+					if dErr != nil || len(resp) == 0 {
 						return
 					}
 					_, _ = snmpConn.WriteTo(resp, raddr)
 				}(pdu)
 			}
 		}(dev)
+		return func() { _ = snmpConn.Close() }
+
+	default:
+		return nil
 	}
 }
 
@@ -281,14 +536,15 @@ func (w *WireGuardServer) Net() *netstack.Net {
 // Shutdown stops all userspace netstack listeners and closes the WireGuard device.
 func (w *WireGuardServer) Shutdown() {
 	w.mu.Lock()
-	closers := w.closers
-	w.closers = nil
+	active := w.activeListeners
+	w.activeListeners = make(map[string]func())
 	wgDev := w.wgDev
 	w.wgDev = nil
+	w.tnet = nil
 	w.running = false
 	w.mu.Unlock()
 
-	for _, fn := range closers {
+	for _, fn := range active {
 		fn()
 	}
 	if wgDev != nil {

@@ -2,6 +2,7 @@
 /simversed
 /simversed.exe
 /bin/
+/dist/
 *.test
 *.out
 coverage.txt
@@ -21,6 +22,10 @@ wg-client.conf
 /.wrangler/
 __pycache__/
 *.pyc
+
+# Local custom scenarios (shipped examples live in examples/scenarios/)
+/scenarios/*
+!/scenarios/README.md
 
 # Editor / OS
 .DS_Store

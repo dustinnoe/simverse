@@ -64,8 +64,8 @@ func TestFullEndToEndIncidentResponseScenario(t *testing.T) {
 	httpSrv := httptest.NewServer(router)
 	defer httpSrv.Close()
 
-	// Seed scenarios/incident-response.yaml through POST /_admin/seed
-	scenarioPath := filepath.Join("..", "..", "scenarios", "incident-response.yaml")
+	// Seed examples/scenarios/incident-response.yaml through POST /_admin/seed
+	scenarioPath := filepath.Join("..", "..", "examples", "scenarios", "incident-response.yaml")
 	rawScenario, err := os.ReadFile(scenarioPath)
 	if err != nil {
 		t.Fatalf("read incident-response.yaml: %v", err)

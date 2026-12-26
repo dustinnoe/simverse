@@ -22,3 +22,4 @@ All settings can be supplied via `SIMVERSE_*` environment variables or overridde
 | `SIMVERSE_WG_ENDPOINT` | `-wg-endpoint` | `127.0.0.1:51820` | Public `host:port` written into `GET /_admin/wg-client.conf` |
 | `SIMVERSE_DEVICE_BASE_PORT` | `-device-base-port` | `22000` | Base port for `127.0.0.1` fallback listeners when `NET_ADMIN` is absent |
 | `SIMVERSE_LOG_LEVEL` | `-log-level` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`) |
+| *(CLI only)* | `-version` | `false` | Print build version, commit, and timestamp, then exit |

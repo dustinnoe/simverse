@@ -15,7 +15,7 @@ import (
 	"sync"
 
 	"github.com/dustinnoe/simverse/internal/store"
-	"github.com/dustinnoe/simverse/internal/twins/devices/sshutil"
+	"github.com/dustinnoe/simverse/internal/sshserver"
 )
 
 // SecurityRule models a PAN-OS security policy rule.
@@ -325,7 +325,7 @@ func (t *Twin) HandleSSH(ctx context.Context, conn net.Conn) error {
 	st := t.loadStateLocked(ctx)
 	t.mu.Unlock()
 
-	return sshutil.ServeConn(ctx, conn, st.Username, st.Password, func() sshutil.SessionHandler {
+	return sshserver.ServeConn(ctx, conn, st.Username, st.Password, func() sshserver.SessionHandler {
 		return &panSession{twin: t, host: st.Hostname}
 	})
 }

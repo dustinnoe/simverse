@@ -81,4 +81,4 @@ type DeviceTwin interface {
 }
 ```
 
-Use `internal/twins/devices/sshutil.ServeConn` to implement interactive and single-command SSH CLIs in under 50 lines of Go, and store device state via `st.NewRepository("device:" + id)` so `POST /_admin/snapshot` and `POST /_admin/rollback` capture your device automatically.
+Use `internal/sshserver.ServeConn` to implement interactive and single-command SSH CLIs in under 50 lines of Go, and store device state via `st.NewRepository("device:" + id)` so `POST /_admin/snapshot` and `POST /_admin/rollback` capture your device automatically.

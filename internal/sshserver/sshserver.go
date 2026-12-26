@@ -1,0 +1,583 @@
+package sshserver
+
+import (
+	"bufio"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+
+	"golang.org/x/crypto/ssh"
+)
+
+var (
+	hostSignerOnce sync.Once
+	hostSigner     ssh.Signer
+	hostSignerErr  error
+)
+
+// DefaultHostSigner returns a process-wide Ed25519 SSH host key signer.
+func DefaultHostSigner() (ssh.Signer, error) {
+	hostSignerOnce.Do(func() {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			hostSignerErr = fmt.Errorf("generate ssh host key: %w", err)
+			return
+		}
+		hostSigner, hostSignerErr = ssh.NewSignerFromKey(priv)
+	})
+	return hostSigner, hostSignerErr
+}
+
+// SessionHandler handles interactive and single-command SSH sessions for a mock network device.
+type SessionHandler interface {
+	Banner() string
+	Prompt() string
+	Exec(ctx context.Context, line string) (output string, exit bool)
+}
+
+// DetailedSessionHandler is an optional extension to SessionHandler that supports
+// separate stdout/stderr streams and explicit exit status codes (used by Windows OpenSSH).
+type DetailedSessionHandler interface {
+	SessionHandler
+	ExecDetailed(ctx context.Context, line string) (stdout string, stderr string, exitCode uint32, exit bool)
+}
+
+// ServerOptions customizes SSH server handshake, authentication, and channel handling.
+type ServerOptions struct {
+	ServerVersion     string // e.g., "SSH-2.0-OpenSSH_for_Windows_8.1"
+	HostSigner        ssh.Signer
+	PasswordCallback  func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error)
+	PublicKeyCallback func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error)
+	NoClientAuth      bool
+	RawExec           bool // When true, pass the entire exec payload verbatim without splitting on ';'
+	LineEnding        string
+	OnAuthSuccess     func(user, method string, remoteAddr string)
+	OnAuthFailure     func(user, method string, remoteAddr string)
+}
+
+// ServeConn completes the SSH handshake and serves exec and interactive shell channels.
+func ServeConn(ctx context.Context, conn net.Conn, expectedUser, expectedPass string, newSession func() SessionHandler) error {
+	opts := ServerOptions{
+		NoClientAuth: expectedUser == "" && expectedPass == "",
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if expectedUser != "" && c.User() != expectedUser {
+				return nil, fmt.Errorf("invalid username %q", c.User())
+			}
+			if expectedPass != "" && string(pass) != expectedPass {
+				return nil, fmt.Errorf("invalid password")
+			}
+			return &ssh.Permissions{}, nil
+		},
+	}
+	return ServeConnWithOptions(ctx, conn, opts, func(_ *ssh.Permissions, _ string) SessionHandler {
+		return newSession()
+	})
+}
+
+// ServeConnWithOptions completes the SSH handshake with custom banners, auth callbacks, and raw exec support.
+func ServeConnWithOptions(ctx context.Context, conn net.Conn, opts ServerOptions, newSession func(perms *ssh.Permissions, user string) SessionHandler) error {
+	signer := opts.HostSigner
+	if signer == nil {
+		var err error
+		signer, err = DefaultHostSigner()
+		if err != nil {
+			return err
+		}
+	}
+
+	cfg := &ssh.ServerConfig{
+		ServerVersion: opts.ServerVersion,
+		NoClientAuth:  opts.NoClientAuth,
+	}
+	if opts.PasswordCallback != nil {
+		cfg.PasswordCallback = func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			perms, err := opts.PasswordCallback(c, pass)
+			if err != nil {
+				if opts.OnAuthFailure != nil {
+					opts.OnAuthFailure(c.User(), "password", c.RemoteAddr().String())
+				}
+				return nil, err
+			}
+			if opts.OnAuthSuccess != nil {
+				opts.OnAuthSuccess(c.User(), "password", c.RemoteAddr().String())
+			}
+			return perms, nil
+		}
+	}
+	if opts.PublicKeyCallback != nil {
+		cfg.PublicKeyCallback = func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			perms, err := opts.PublicKeyCallback(c, key)
+			if err != nil {
+				if opts.OnAuthFailure != nil {
+					opts.OnAuthFailure(c.User(), "publickey", c.RemoteAddr().String())
+				}
+				return nil, err
+			}
+			if opts.OnAuthSuccess != nil {
+				opts.OnAuthSuccess(c.User(), "publickey", c.RemoteAddr().String())
+			}
+			return perms, nil
+		}
+	}
+	cfg.AddHostKey(signer)
+
+	sshConn, chans, reqs, err := ssh.NewServerConn(conn, cfg)
+	if err != nil {
+		return err
+	}
+	defer sshConn.Close()
+
+	go ssh.DiscardRequests(reqs)
+
+	lineEnd := opts.LineEnding
+	if lineEnd == "" {
+		lineEnd = "\n"
+	}
+
+	for newChan := range chans {
+		if newChan.ChannelType() != "session" {
+			_ = newChan.Reject(ssh.UnknownChannelType, "unsupported channel type")
+			continue
+		}
+		ch, requests, err := newChan.Accept()
+		if err != nil {
+			continue
+		}
+		sess := newSession(sshConn.Permissions, sshConn.User())
+		go handleSessionChannel(ctx, ch, requests, sess, opts.RawExec, lineEnd)
+	}
+	return nil
+}
+
+func handleSessionChannel(ctx context.Context, ch ssh.Channel, requests <-chan *ssh.Request, sess SessionHandler, rawExec bool, lineEnd string) {
+	defer ch.Close()
+
+	hasPTY := false
+	for req := range requests {
+		switch req.Type {
+		case "pty-req":
+			hasPTY = true
+			_ = req.Reply(true, nil)
+		case "window-change", "env":
+			_ = req.Reply(true, nil)
+		case "exec":
+			cmd := parseExecPayload(req.Payload)
+			_ = req.Reply(true, nil)
+			go drainSessionRequests(requests)
+			var exitCode uint32
+			if rawExec {
+				exitCode = runSingleCommand(ctx, ch, sess, strings.TrimSpace(cmd), lineEnd, hasPTY)
+			} else {
+				for _, line := range splitCommands(cmd) {
+					code, exit := runSingleCommandWithExit(ctx, ch, sess, line, lineEnd, hasPTY)
+					exitCode = code
+					if exit {
+						break
+					}
+				}
+			}
+			sendExitStatus(ch, exitCode)
+			return
+		case "shell":
+			_ = req.Reply(true, nil)
+			go drainSessionRequests(requests)
+			runInteractiveShell(ctx, ch, sess, lineEnd, hasPTY)
+			sendExitStatus(ch, 0)
+			return
+		default:
+			_ = req.Reply(false, nil)
+		}
+	}
+}
+
+func drainSessionRequests(requests <-chan *ssh.Request) {
+	for req := range requests {
+		switch req.Type {
+		case "window-change", "env", "pty-req":
+			_ = req.Reply(true, nil)
+		default:
+			_ = req.Reply(false, nil)
+		}
+	}
+}
+
+func runSingleCommand(ctx context.Context, ch ssh.Channel, sess SessionHandler, line, lineEnd string, hasPTY bool) uint32 {
+	code, _ := runSingleCommandWithExit(ctx, ch, sess, line, lineEnd, hasPTY)
+	return code
+}
+
+func runSingleCommandWithExit(ctx context.Context, ch ssh.Channel, sess SessionHandler, line, lineEnd string, hasPTY bool) (uint32, bool) {
+	outLineEnd := lineEnd
+	if hasPTY {
+		outLineEnd = "\r\n"
+	}
+	writeStream := func(w io.Writer, text string) {
+		if text == "" {
+			return
+		}
+		if hasPTY {
+			text = normalizeCRLF(text)
+		}
+		if !strings.HasSuffix(text, "\n") && !strings.HasSuffix(text, "\x1b[H") {
+			text += outLineEnd
+		}
+		_, _ = io.WriteString(w, text)
+	}
+
+	if detailed, ok := sess.(DetailedSessionHandler); ok {
+		stdout, stderr, code, exit := detailed.ExecDetailed(ctx, line)
+		writeStream(ch, stdout)
+		if hasPTY {
+			writeStream(ch, stderr)
+		} else {
+			writeStream(ch.Stderr(), stderr)
+		}
+		return code, exit
+	}
+	out, exit := sess.Exec(ctx, line)
+	writeStream(ch, out)
+	return 0, exit
+}
+
+func runInteractiveShell(ctx context.Context, ch ssh.Channel, sess SessionHandler, lineEnd string, hasPTY bool) {
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = ch.Close()
+		case <-done:
+		}
+	}()
+
+	if banner := sess.Banner(); banner != "" {
+		if hasPTY {
+			_, _ = io.WriteString(ch, normalizeCRLF(banner)+"\r\n")
+		} else {
+			_, _ = io.WriteString(ch, banner+lineEnd)
+		}
+	}
+	prompt := sess.Prompt()
+	_, _ = io.WriteString(ch, prompt)
+
+	if !hasPTY {
+		scanner := bufio.NewScanner(ch)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line != "" {
+				_, exit := runSingleCommandWithExit(ctx, ch, sess, line, lineEnd, false)
+				if exit {
+					return
+				}
+			}
+			_, _ = io.WriteString(ch, sess.Prompt())
+		}
+		return
+	}
+
+	reader := &ptyLineReader{
+		r: bufio.NewReader(ch),
+		w: ch,
+	}
+	for {
+		line, canceled, err := reader.ReadLine(prompt)
+		if err != nil {
+			return
+		}
+		if !canceled {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" {
+				_, exit := runSingleCommandWithExit(ctx, ch, sess, trimmed, "\r\n", true)
+				if exit {
+					return
+				}
+			}
+		}
+		prompt = sess.Prompt()
+		_, _ = io.WriteString(ch, prompt)
+	}
+}
+
+type ptyLineReader struct {
+	r          *bufio.Reader
+	w          io.Writer
+	skipNextLF bool
+	history    []string
+}
+
+func (p *ptyLineReader) pushHistory(line string) {
+	if strings.TrimSpace(line) == "" {
+		return
+	}
+	if len(p.history) > 0 && p.history[len(p.history)-1] == line {
+		return
+	}
+	p.history = append(p.history, line)
+	if len(p.history) > 100 {
+		p.history = p.history[len(p.history)-100:]
+	}
+}
+
+func (p *ptyLineReader) ReadLine(prompt string) (string, bool, error) {
+	buf := make([]rune, 0, 64)
+	cursor := 0
+	histIdx := len(p.history)
+	draft := ""
+
+	replaceLine := func(newText string) {
+		oldLen := len(buf)
+		if cursor > 0 {
+			_, _ = io.WriteString(p.w, strings.Repeat("\b", cursor))
+		}
+		newRunes := []rune(newText)
+		_, _ = io.WriteString(p.w, newText)
+		if diff := oldLen - len(newRunes); diff > 0 {
+			_, _ = io.WriteString(p.w, strings.Repeat(" ", diff)+strings.Repeat("\b", diff))
+		}
+		buf = newRunes
+		cursor = len(buf)
+	}
+
+	moveLeft := func() {
+		if cursor > 0 {
+			_, _ = io.WriteString(p.w, "\b")
+			cursor--
+		}
+	}
+
+	moveRight := func() {
+		if cursor < len(buf) {
+			_, _ = io.WriteString(p.w, string(buf[cursor]))
+			cursor++
+		}
+	}
+
+	moveHome := func() {
+		if cursor > 0 {
+			_, _ = io.WriteString(p.w, strings.Repeat("\b", cursor))
+			cursor = 0
+		}
+	}
+
+	moveEnd := func() {
+		if cursor < len(buf) {
+			_, _ = io.WriteString(p.w, string(buf[cursor:]))
+			cursor = len(buf)
+		}
+	}
+
+	deleteAtCursor := func() {
+		if cursor < len(buf) {
+			buf = append(buf[:cursor], buf[cursor+1:]...)
+			tail := string(buf[cursor:])
+			_, _ = io.WriteString(p.w, tail+" "+strings.Repeat("\b", len(buf)-cursor+1))
+		}
+	}
+
+	histUp := func() {
+		if len(p.history) == 0 || histIdx == 0 {
+			return
+		}
+		if histIdx == len(p.history) {
+			draft = string(buf)
+		}
+		histIdx--
+		replaceLine(p.history[histIdx])
+	}
+
+	histDown := func() {
+		if histIdx >= len(p.history) {
+			return
+		}
+		histIdx++
+		if histIdx == len(p.history) {
+			replaceLine(draft)
+		} else {
+			replaceLine(p.history[histIdx])
+		}
+	}
+
+	for {
+		b, err := p.r.ReadByte()
+		if err != nil {
+			return "", false, err
+		}
+		if p.skipNextLF {
+			p.skipNextLF = false
+			if b == '\n' || b == 0 {
+				continue
+			}
+		}
+
+		switch b {
+		case '\r':
+			p.skipNextLF = true
+			_, _ = io.WriteString(p.w, "\r\n")
+			res := string(buf)
+			p.pushHistory(res)
+			return res, false, nil
+
+		case '\n':
+			_, _ = io.WriteString(p.w, "\r\n")
+			res := string(buf)
+			p.pushHistory(res)
+			return res, false, nil
+
+		case 0x03: // Ctrl+C
+			_, _ = io.WriteString(p.w, "^C\r\n")
+			return "", true, nil
+
+		case 0x04: // Ctrl+D
+			if len(buf) == 0 {
+				_, _ = io.WriteString(p.w, "\r\n")
+				return "", false, io.EOF
+			}
+			deleteAtCursor()
+
+		case 0x7f, 0x08: // DEL / Backspace
+			if cursor > 0 {
+				buf = append(buf[:cursor-1], buf[cursor:]...)
+				cursor--
+				tail := string(buf[cursor:])
+				_, _ = io.WriteString(p.w, "\b"+tail+" "+strings.Repeat("\b", len(buf)-cursor+1))
+			}
+
+		case 0x01: // Ctrl+A (Home)
+			moveHome()
+
+		case 0x05: // Ctrl+E (End)
+			moveEnd()
+
+		case 0x0c: // Ctrl+L (Clear screen)
+			_, _ = io.WriteString(p.w, "\x1b[2J\x1b[H"+prompt+string(buf))
+			if cursor < len(buf) {
+				_, _ = io.WriteString(p.w, strings.Repeat("\b", len(buf)-cursor))
+			}
+
+		case 0x15: // Ctrl+U (Clear line)
+			replaceLine("")
+
+		case 0x1b: // Escape sequence
+			next, err := p.r.ReadByte()
+			if err != nil {
+				return "", false, err
+			}
+			switch next {
+			case '[':
+				var seq []byte
+				for len(seq) < 16 {
+					c, err := p.r.ReadByte()
+					if err != nil {
+						return "", false, err
+					}
+					seq = append(seq, c)
+					if c >= 0x40 && c <= 0x7e {
+						break
+					}
+				}
+				switch string(seq) {
+				case "A":
+					histUp()
+				case "B":
+					histDown()
+				case "C":
+					moveRight()
+				case "D":
+					moveLeft()
+				case "H", "1~", "7~":
+					moveHome()
+				case "F", "4~", "8~":
+					moveEnd()
+				case "3~":
+					deleteAtCursor()
+				}
+			case 'O':
+				f, err := p.r.ReadByte()
+				if err != nil {
+					return "", false, err
+				}
+				switch f {
+				case 'A':
+					histUp()
+				case 'B':
+					histDown()
+				case 'C':
+					moveRight()
+				case 'D':
+					moveLeft()
+				case 'H':
+					moveHome()
+				case 'F':
+					moveEnd()
+				}
+			}
+
+		default:
+			if b < 0x20 {
+				continue
+			}
+			r := rune(b)
+			if b >= 0x80 {
+				_ = p.r.UnreadByte()
+				var readErr error
+				r, _, readErr = p.r.ReadRune()
+				if readErr != nil {
+					return "", false, readErr
+				}
+			}
+			if cursor == len(buf) {
+				buf = append(buf, r)
+				cursor++
+				_, _ = io.WriteString(p.w, string(r))
+			} else {
+				buf = append(buf, 0)
+				copy(buf[cursor+1:], buf[cursor:])
+				buf[cursor] = r
+				tail := string(buf[cursor:])
+				cursor++
+				_, _ = io.WriteString(p.w, tail+strings.Repeat("\b", len(buf)-cursor))
+			}
+		}
+	}
+}
+
+func normalizeCRLF(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")
+}
+
+func parseExecPayload(payload []byte) string {
+	if len(payload) < 4 {
+		return ""
+	}
+	n := binary.BigEndian.Uint32(payload[:4])
+	if int(n) > len(payload)-4 {
+		n = uint32(len(payload) - 4)
+	}
+	return string(payload[4 : 4+n])
+}
+
+func splitCommands(cmd string) []string {
+	raw := strings.Split(cmd, ";")
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		for _, sub := range strings.Split(part, "\n") {
+			s := strings.TrimSpace(sub)
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func sendExitStatus(ch ssh.Channel, status uint32) {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], status)
+	_, _ = ch.SendRequest("exit-status", false, b[:])
+}

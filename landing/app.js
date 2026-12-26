@@ -556,7 +556,7 @@ type DeviceTwin interface {
       - SIMVERSE_TLD=simverse
       - SIMVERSE_DEVICE_CIDR=10.10.0.0/16
       - SIMVERSE_DSN=sqlite:///var/lib/simverse/state.db
-      - SIMVERSE_SCENARIO=/etc/simverse/scenarios/default.yaml`
+      - SIMVERSE_SCENARIO=/etc/simverse/scenarios/examples/default.yaml`
   };
 
   const RIGHT_SNIPPETS = {
@@ -595,10 +595,11 @@ snmpget -v2c -c public 10.10.0.2 .1.3.6.1.2.1.2.2.1.7.2`
   };
 
   const QS_SNIPPETS = {
-    docker: `# Build & start the single-container simulation engine
-docker compose up --build -d
+    docker: `# Pull & start the prebuilt container from GHCR (or build locally with docker compose up --build -d)
+docker compose -f docker-compose.release.yml up -d
 
-# Inspect registered SaaS twins and network devices
+# Inspect version, registered SaaS twins, and network devices
+curl http://127.0.0.1:9090/_admin/health
 curl http://127.0.0.1:9090/_admin/twins`,
     windows: `# Run in elevated PowerShell to route ONLY *.simverse to Simverse
 .\\scripts\\onboard-windows.ps1 -ServerIP 127.0.0.1 -TLD simverse
@@ -611,7 +612,7 @@ curl http://127.0.0.1:9090/_admin/wg-client.conf -o simverse-wg.conf
 # Import simverse-wg.conf in WireGuard for Windows, then reach devices directly:
 ssh admin@10.10.0.1 "show system info"`,
     test: `# Load the P1 incident response scenario
-curl -X POST http://127.0.0.1:9090/_admin/seed --data-binary @scenarios/incident-response.yaml
+curl -X POST http://127.0.0.1:9090/_admin/seed --data-binary @examples/scenarios/incident-response.yaml
 
 # Inject HTTP 429 fault on Jira, run tests, inspect audit, then reset cleanly
 curl -X POST http://127.0.0.1:9090/_admin/faults -d '{"twin":"jira","http_status":429}'
