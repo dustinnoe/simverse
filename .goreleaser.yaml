@@ -1,0 +1,88 @@
+version: 2
+
+project_name: simverse
+
+before:
+  hooks:
+    - go vet ./...
+
+builds:
+  - id: simversed
+    main: ./cmd/simversed
+    binary: simversed
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/dustinnoe/simverse/internal/version.Version={{ .Tag }}
+      - -X github.com/dustinnoe/simverse/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/dustinnoe/simverse/internal/version.Date={{ .Date }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "simverse_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - examples/scenarios/*.yaml
+      - scripts/onboard-windows.ps1
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  prerelease: auto
+  extra_files:
+    - glob: ./docker-compose.release.yml
+  header: |
+    ## Quickstart
+
+    ### Option 1: Docker / GHCR (Recommended — Full Split-DNS & WireGuard)
+
+    Download `docker-compose.release.yml` from the assets below (or pull the image directly):
+
+    ```bash
+    docker pull ghcr.io/dustinnoe/simverse:{{ .Tag }}
+    docker compose -f docker-compose.release.yml up -d
+    curl http://127.0.0.1:9090/_admin/health
+    ```
+
+    ### Option 2: Native Binary (Zero-Privilege Quick Test)
+
+    Download and extract the archive for your OS/architecture, then run:
+
+    ```bash
+    ./simversed -version
+    ./simversed -scenario examples/scenarios/default.yaml -enable-dns=false -enable-wg=false
+    ```
+
+    > **Pre-release Notes**
+    > - Pre-release macOS and Windows binaries are not code-signed yet; Gatekeeper or SmartScreen prompts are expected.
+    > - The Windows endpoint twin (`examples/scenarios/windows-endpoints.yaml`) binds standard Windows ports strictly on dedicated virtual IPs (`10.10.x.y`) and requires Docker (`NET_ADMIN`) or embedded WireGuard rather than localhost fallback ports.
+    > - CLI flags, scenario schemas, and `/_admin` endpoints may change before `v0.1.0`.

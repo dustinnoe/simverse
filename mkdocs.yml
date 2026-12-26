@@ -69,12 +69,25 @@ nav:
       - Architecture & Core Concepts: learn/architecture.md
       - Single-Container Docker Deployment: learn/docker-deployment.md
       - Windows & Linux Host Onboarding: learn/host-onboarding.md
+  - Simverse Field Guide:
+      - Overview: field-guide/index.md
+      - Digital Twins & Cyber Ranges: field-guide/digital-twins-and-cyber-ranges.md
+      - Single-Binary Architecture: field-guide/single-binary-architecture.md
+      - Split-DNS & Private Domains: field-guide/split-dns-and-private-domains.md
+      - On-the-Fly HTTPS & TLS: field-guide/on-the-fly-tls-certificates.md
+      - Ports, Headers & Request Routing: field-guide/ports-headers-and-routing.md
+      - Virtual Subnets & WireGuard: field-guide/virtual-subnets-and-wireguard.md
+      - SSH, SNMP & XML Device Protocols: field-guide/network-device-protocols.md
+      - Fault Injection & Chaos Testing: field-guide/fault-injection-and-chaos.md
+      - State, Scenarios, Snapshots & Audits: field-guide/state-scenarios-and-snapshots.md
   - Simulated Twins:
       - GitHub SaaS Twin: twins/github.md
       - Jira SaaS Twin: twins/jira.md
       - Slack SaaS Twin: twins/slack.md
       - Palo Alto PAN-OS Firewall Twin: twins/paloalto.md
       - Cisco IOS Switch/Router Twin: twins/cisco-ios.md
+      - Linux Server Twin: twins/linux.md
+      - Windows Client Twin: twins/windows.md
       - Writing Custom Twins (Go API): twins/custom-twins.md
   - Orchestration & Operations:
       - Scenarios & Seeding: operate/scenarios.md

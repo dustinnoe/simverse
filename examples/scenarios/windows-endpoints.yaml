@@ -1,0 +1,108 @@
+name: windows-endpoints
+description: Two dedicated-IP Windows workstations (ws01 Windows 10 with OpenSSH + WinRM + SMB, ws02 hardened Windows 11 with SMB signing required and OpenSSH uninstalled) alongside fw01 and sw01. Requires Docker (NET_ADMIN) or embedded WireGuard to reach 10.10.0.0/16.
+reset_first: true
+
+devices:
+  - id: fw01
+    vendor: paloalto
+    ip: 10.10.0.1
+    hostname: fw01.net.simverse
+    config:
+      model: PA-3420
+      version: 11.1.2-h3
+      api_key: SIMVERSE_PANOS_API_KEY
+
+  - id: sw01
+    vendor: cisco_ios
+    ip: 10.10.0.2
+    hostname: sw01.net.simverse
+    config:
+      model: WS-C3850-24P
+      ios_version: 15.2(7)E8
+      community: public
+
+  - id: ws01
+    vendor: windows
+    ip: 10.10.0.10
+    hostname: ws01.corp.simverse
+    config:
+      os_profile: windows_10_22h2
+      computer_name: WS01
+      domain: CORP
+      dns_domain: corp.simverse
+      ubr: 3636
+      ssh:
+        installed: true
+        running: true
+        banner: "SSH-2.0-OpenSSH_for_Windows_8.1"
+        default_shell: cmd
+        allow_passwords: true
+      smb:
+        enabled: true
+        signing_required: false
+        auto_share_wks: true
+        uac_remote_filter: false
+        shares:
+          - name: Shared
+            path: C:\Shares\Shared
+            comment: Department File Share
+            read_only: false
+            allow_guest: false
+      winrm:
+        enabled: true
+        enable_http: true
+        enable_https: true
+        allow_basic: true
+      users:
+        - username: Administrator
+          password: Password123!
+          enabled: true
+          groups: [Administrators, Remote Management Users]
+      hotfixes:
+        - kb: KB5031356
+          description: Security Update
+          installed_by: NT AUTHORITY\SYSTEM
+          installed_on: "10/10/2023"
+      software:
+        - name: Google Chrome
+          version: 118.0.5993.70
+          publisher: Google LLC
+          install_dir: C:\Program Files\Google\Chrome\Application
+          pe_binary: chrome.exe
+      files:
+        - path: C:\Shares\Shared\readme.txt
+          content: "Simverse Windows endpoint lab share."
+
+  - id: ws02
+    vendor: windows
+    ip: 10.10.0.11
+    hostname: ws02.corp.simverse
+    config:
+      os_profile: windows_11_23h2
+      computer_name: WS02
+      domain: CORP
+      dns_domain: corp.simverse
+      ubr: 3880
+      ssh:
+        installed: false
+        running: false
+      smb:
+        enabled: true
+        signing_required: true
+        auto_share_wks: true
+        uac_remote_filter: false
+      winrm:
+        enabled: true
+        enable_http: false
+        enable_https: true
+        allow_basic: true
+      users:
+        - username: Administrator
+          password: HardenedPassword123!
+          enabled: true
+          groups: [Administrators, Remote Management Users]
+      hotfixes:
+        - kb: KB5040442
+          description: Security Update
+          installed_by: NT AUTHORITY\SYSTEM
+          installed_on: "07/09/2024"

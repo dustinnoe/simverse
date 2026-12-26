@@ -14,7 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 LANDING = ROOT / "landing"
-SCENARIOS = ROOT / "scenarios"
+SCENARIOS = ROOT / "examples" / "scenarios"
 MKDOCS = ROOT / "mkdocs.yml"
 MERMAID_ASSET = DOCS / "assets" / "vendor" / "mermaid" / "mermaid-12.3.0.min.js"
 
@@ -88,7 +88,7 @@ def main() -> int:
     # Validate YAML scenarios
     scenario_files = sorted(SCENARIOS.glob("*.yaml"))
     if not scenario_files:
-        errors.append("no YAML scenario files found under scenarios/")
+        errors.append("no YAML scenario files found under examples/scenarios/")
     for sc_file in scenario_files:
         try:
             data = yaml.safe_load(sc_file.read_text(encoding="utf-8"))

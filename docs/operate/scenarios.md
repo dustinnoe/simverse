@@ -60,18 +60,22 @@ faults:
 
 ### At Startup
 ```bash
-SIMVERSE_SCENARIO=/etc/simverse/scenarios/incident-response.yaml simversed
+SIMVERSE_SCENARIO=/etc/simverse/scenarios/examples/incident-response.yaml simversed
 ```
 
 ### Dynamically During Test Suites
 ```bash
 curl -s -X POST http://127.0.0.1:9090/_admin/seed \
-  --data-binary @scenarios/incident-response.yaml
+  --data-binary @examples/scenarios/incident-response.yaml
 ```
 
 Setting `reset_first: true` guarantees a clean slate before applying seed records.
 
-## Included Scenarios
+## Included Example Scenarios
 
-- `scenarios/default.yaml` — Baseline lab with GitHub repos, Jira projects, Slack channels, `fw01` (`10.10.0.1`), and `sw01` (`10.10.0.2`).
-- `scenarios/incident-response.yaml` — Ready-to-run SOAR containment drill with a leaked GitHub PAT, P1 Jira incident `SEC-404`, and active firewall/switch targets.
+- `examples/scenarios/default.yaml` — Baseline lab with GitHub repos, Jira projects, Slack channels, `fw01` (`10.10.0.1`), and `sw01` (`10.10.0.2`).
+- `examples/scenarios/incident-response.yaml` — Ready-to-run SOAR containment drill with a leaked GitHub PAT, P1 Jira incident `SEC-404`, and active firewall/switch targets.
+- `examples/scenarios/linux-servers.yaml` — Two lightweight stateful Linux servers (`web01` Ubuntu 24.04 and `db01` RHEL 9) alongside `fw01` and `sw01` (works with both dedicated virtual IPs and localhost fallback ports).
+- `examples/scenarios/windows-endpoints.yaml` — Two dedicated-IP Windows workstations (`ws01` Windows 10 with OpenSSH + SMB + WinRM and `ws02` hardened Windows 11 with SMB signing required and OpenSSH uninstalled) alongside `fw01` and `sw01` (requires Docker `NET_ADMIN` or embedded WireGuard).
+
+Place your own custom scenarios in the gitignored `scenarios/` directory at the repository root (mounted into Docker at `/etc/simverse/scenarios/local/`).

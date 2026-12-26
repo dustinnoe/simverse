@@ -4,7 +4,7 @@
 
 **Simverse** is a lightweight, deterministic simulation engine that emulates SaaS APIs (`*.simverse`) and dedicated-IP network devices (`10.10.0.0/16`) from a single static Go binary (`simversed`) inside one minimal Docker container.
 
-Use these guides to deploy Simverse locally or on a cloud VM, onboard Windows or Linux hosts, automate scenarios against GitHub, Jira, Slack, Palo Alto, and Cisco IOS twins, or author your own Go twin plugins.
+Use these guides to deploy Simverse locally or on a cloud VM, onboard Windows or Linux hosts, automate scenarios against GitHub, Jira, Slack, Palo Alto, Cisco IOS, Linux, and Windows twins, or author your own Go twins.
 
 </div>
 
@@ -38,6 +38,36 @@ Route `*.simverse` cleanly with Windows NRPT, trust the auto-generated Root CA, 
 
 ---
 
+## Simverse Field Guide
+
+Want a deeper look at how Simverse's networking, TLS, device protocols, fault engine, and storage layer work under the hood? Explore the conceptual guides:
+
+<div class="sv-card-grid" markdown="1">
+
+<div class="sv-card" markdown="1">
+### [Browse the Simverse Field Guide](field-guide/index.md)
+Nine technical deep dives covering stateful digital twins, single-binary concurrency, Split-DNS, dynamic TLS, WireGuard subnets, device protocols, fault injection, and snapshots.
+</div>
+
+<div class="sv-card" markdown="1">
+### [Split-DNS & Private TLDs (`*.simverse`)](field-guide/split-dns-and-private-domains.md)
+Understand how Windows NRPT, Linux `systemd-resolved`, and Simverse's embedded `miekg/dns` server route `.simverse` queries without affecting external DNS.
+</div>
+
+<div class="sv-card" markdown="1">
+### [Virtual Subnets & Embedded WireGuard](field-guide/virtual-subnets-and-wireguard.md)
+See why L4 device protocols need dedicated IPs inside `10.10.0.0/16` and how Linux local routes and embedded `wireguard-go` + gVisor netstack deliver packets.
+</div>
+
+<div class="sv-card" markdown="1">
+### [Dynamic Root CAs & On-the-Fly TLS](field-guide/on-the-fly-tls-certificates.md)
+Learn how Simverse's ECDSA Root CA uses TLS SNI and IP SANs to mint trusted leaf certificates at handshake time for domains and virtual device IPs.
+</div>
+
+</div>
+
+---
+
 ## Simulated Twins
 
 <div class="sv-card-grid" markdown="1">
@@ -65,6 +95,16 @@ PAN-OS XML API (`:443`) synchronized live with an interactive mock SSH CLI (`:22
 <div class="sv-card" markdown="1">
 ### [Cisco IOS Switch/Router Twin](twins/cisco-ios.md)
 Interactive Cisco IOS SSH CLI (`:22`) wired live into an SNMPv2c MIB-II responder (`:161`) on `10.10.0.2`.
+</div>
+
+<div class="sv-card" markdown="1">
+### [Linux Server Twin](twins/linux.md)
+Stateful Ubuntu, Debian, and RHEL hosts over SSH (`:22`) with `systemctl`, `dpkg`/`rpm`, user lockouts, and virtual files.
+</div>
+
+<div class="sv-card" markdown="1">
+### [Windows Client Twin](twins/windows.md)
+Dedicated-IP Windows endpoints over SMB2/3 + DCE/RPC (`:445`), WMI/DCOM (`:135`/`:49152`), OpenSSH (`:22`), and WinRM (`:5985`/`:5986`).
 </div>
 
 <div class="sv-card" markdown="1">

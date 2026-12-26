@@ -4,7 +4,21 @@
 Simverse packages the static `simversed` binary, `iproute2`, and default scenarios into one minimal Alpine container—giving identical behavior on a developer laptop or a cloud VM.
 </div>
 
-## Reference `docker-compose.yml`
+## Prebuilt Container Images (GHCR)
+
+Multi-architecture (`linux/amd64`, `linux/arm64`) images are published automatically to GitHub Container Registry:
+
+- `ghcr.io/dustinnoe/simverse:v0.1.0-alpha.1` — pinned pre-release tag
+- `ghcr.io/dustinnoe/simverse:alpha` — latest alpha pre-release
+- `ghcr.io/dustinnoe/simverse:main` — latest build from `main`
+
+Start Simverse without cloning the repository using `docker-compose.release.yml` (attached to every GitHub Release):
+
+```bash
+docker compose -f docker-compose.release.yml up -d
+```
+
+## Reference `docker-compose.yml` (Build from Source)
 
 ```yaml
 services:
@@ -21,14 +35,14 @@ services:
       - "53:53/tcp"
       - "51820:51820/udp"            # Embedded WireGuard for 10.10.0.0/16 routing
     volumes:
-      - ./scenarios:/etc/simverse/scenarios:ro
+      - ./scenarios:/etc/simverse/scenarios/local:ro
       - simverse-data:/var/lib/simverse
     environment:
       - SIMVERSE_TLD=simverse
       - SIMVERSE_DEVICE_CIDR=10.10.0.0/16
       - SIMVERSE_DSN=sqlite:///var/lib/simverse/state.db
       - SIMVERSE_DATA_DIR=/var/lib/simverse
-      - SIMVERSE_SCENARIO=/etc/simverse/scenarios/default.yaml
+      - SIMVERSE_SCENARIO=/etc/simverse/scenarios/examples/default.yaml
       - SIMVERSE_DNS_INGRESS_IP=127.0.0.1
       - SIMVERSE_WG_ENDPOINT=127.0.0.1:51820
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dustinnoe/simverse/internal/store"
+	"github.com/dustinnoe/simverse/internal/version"
 )
 
 // Seeder applies a YAML/JSON scenario payload to all active twins.
@@ -82,6 +83,7 @@ func (a *AdminHandler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	wgEnabled := a.wg != nil && a.wg.Enabled()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":            "ok",
+		"version":           version.Version,
 		"tld":               a.registry.TLD(),
 		"dialect":           a.store.Dialect(),
 		"saas_twin_count":   len(saas),
