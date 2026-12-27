@@ -119,13 +119,15 @@ func (d *DNSServer) Shutdown(ctx context.Context) error {
 	return firstErr
 }
 
-// ResolveHost returns the IPv4 address for a hostname within the Simverse TLD.
+func (d *DNSServer) isInTLD(host string) bool {
+	return host == d.tld || strings.HasSuffix(host, "."+d.tld)
+}
+
+// ResolveHost returns the IPv4 address for an active registered twin or admin host within
+// the Simverse TLD. Unregistered and unloaded hostnames return (nil, false).
 func (d *DNSServer) ResolveHost(qname string) (net.IP, bool) {
 	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(qname), "."))
-	if host == "" {
-		return nil, false
-	}
-	if host != d.tld && !strings.HasSuffix(host, "."+d.tld) {
+	if host == "" || !d.isInTLD(host) {
 		return nil, false
 	}
 	if d.registry != nil {
@@ -133,8 +135,18 @@ func (d *DNSServer) ResolveHost(qname string) (net.IP, bool) {
 			b := dev.IP().As4()
 			return net.IPv4(b[0], b[1], b[2], b[3]), true
 		}
+		if host == "admin."+d.tld {
+			return d.ingressIP, true
+		}
+		if _, ok := d.registry.LookupSaaSByHost(host); ok {
+			return d.ingressIP, true
+		}
+		return nil, false
 	}
-	return d.ingressIP, true
+	if host == "admin."+d.tld {
+		return d.ingressIP, true
+	}
+	return nil, false
 }
 
 func (d *DNSServer) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
@@ -148,8 +160,8 @@ func (d *DNSServer) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
 	}
 
 	q := r.Question[0]
-	ip, inTLD := d.ResolveHost(q.Name)
-	if !inTLD {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(q.Name), "."))
+	if !d.isInTLD(host) {
 		if d.upstream != "" {
 			c := &dns.Client{Timeout: 2 * time.Second}
 			if fwd, _, err := c.Exchange(r, d.upstream); err == nil && fwd != nil {
@@ -157,6 +169,13 @@ func (d *DNSServer) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
 				return
 			}
 		}
+		resp.SetRcode(r, dns.RcodeNameError)
+		_ = w.WriteMsg(resp)
+		return
+	}
+
+	ip, found := d.ResolveHost(q.Name)
+	if !found {
 		resp.SetRcode(r, dns.RcodeNameError)
 		_ = w.WriteMsg(resp)
 		return
@@ -170,7 +189,7 @@ func (d *DNSServer) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
 					Name:   q.Name,
 					Rrtype: dns.TypeA,
 					Class:  dns.ClassINET,
-					Ttl:    30,
+					Ttl:    5,
 				},
 				A: ip,
 			})

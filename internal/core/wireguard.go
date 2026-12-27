@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -20,7 +21,6 @@ import (
 	"golang.org/x/crypto/curve25519"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // WGConfig configures the embedded userspace WireGuard + gVisor netstack server.
@@ -50,6 +50,7 @@ type wgKeyMaterial struct {
 
 // WireGuardServer embeds wireguard-go + gVisor userspace netstack to expose
 // dedicated virtual device IPs (e.g., 10.10.0.0/16) over a single UDP port.
+// Device IPs and protocol listeners are added and removed in-place without restarting the tunnel.
 type WireGuardServer struct {
 	cfg       WGConfig
 	registry  *Registry
@@ -61,12 +62,14 @@ type WireGuardServer struct {
 	serverIP netip.Addr
 	clientIP netip.Addr
 
+	syncMu          sync.Mutex // Serializes Start / SyncDevices / Shutdown reconciliations
 	mu              sync.Mutex
 	runCtx          context.Context
 	wgDev           *device.Device
-	tnet            *netstack.Net
+	tnet            *WGNet
 	boundIPs        map[netip.Addr]bool
 	activeListeners map[string]func()
+	devGroups       map[string]*deviceConnGroup // key: "<deviceID>|<ip>"
 	running         bool
 	observerAdded   bool
 }
@@ -125,6 +128,7 @@ func NewWireGuardServer(cfg WGConfig, registry *Registry, nr *NetRouter, ca *CA,
 		clientIP:        clientIP,
 		boundIPs:        make(map[netip.Addr]bool),
 		activeListeners: make(map[string]func()),
+		devGroups:       make(map[string]*deviceConnGroup),
 	}, nil
 }
 
@@ -133,12 +137,20 @@ func (w *WireGuardServer) Enabled() bool {
 	return w.cfg.Enabled
 }
 
+// ReservedIPs returns the gateway and client tunnel IPs reserved inside DeviceCIDR.
+func (w *WireGuardServer) ReservedIPs() []netip.Addr {
+	return []netip.Addr{w.serverIP, w.clientIP}
+}
+
 // Start brings up the userspace WireGuard tunnel and binds virtual device protocol listeners
 // on the embedded gVisor netstack.
 func (w *WireGuardServer) Start(ctx context.Context) error {
 	if !w.cfg.Enabled {
 		return nil
 	}
+
+	w.syncMu.Lock()
+	defer w.syncMu.Unlock()
 
 	w.mu.Lock()
 	w.runCtx = ctx
@@ -152,21 +164,22 @@ func (w *WireGuardServer) Start(ctx context.Context) error {
 		})
 	}
 
-	return w.startNetstack(ctx)
+	return w.startNetstackLocked(ctx)
 }
 
-func (w *WireGuardServer) startNetstack(ctx context.Context) error {
+func (w *WireGuardServer) startNetstackLocked(ctx context.Context) error {
 	// Collect virtual IPs assigned to the userspace netstack: gateway + every registered DeviceTwin.
 	localAddrs := []netip.Addr{w.serverIP}
 	seen := map[netip.Addr]bool{w.serverIP: true}
 	for _, dev := range w.registry.DeviceTwins() {
-		if ip := dev.IP(); ip.IsValid() && !seen[ip] {
+		ip := dev.IP().Unmap()
+		if ip.IsValid() && ip != w.clientIP && !seen[ip] {
 			localAddrs = append(localAddrs, ip)
 			seen[ip] = true
 		}
 	}
 
-	tunDev, tnet, err := netstack.CreateNetTUN(localAddrs, []netip.Addr{w.serverIP}, 1420)
+	tunDev, tnet, err := createWGNet(localAddrs, 1420)
 	if err != nil {
 		return fmt.Errorf("create wireguard netstack TUN: %w", err)
 	}
@@ -203,10 +216,11 @@ func (w *WireGuardServer) startNetstack(ctx context.Context) error {
 	w.tnet = tnet
 	w.boundIPs = seen
 	w.activeListeners = make(map[string]func())
+	w.devGroups = make(map[string]*deviceConnGroup)
 	w.running = true
 	w.mu.Unlock()
 
-	w.syncListenersLocked(ctx)
+	w.reconcileLocked(ctx)
 
 	w.logger.Info("embedded wireguard netstack active",
 		"udp_port", w.cfg.ListenPort,
@@ -218,88 +232,154 @@ func (w *WireGuardServer) startNetstack(ctx context.Context) error {
 	return nil
 }
 
-// SyncDevices reconciles per-device listeners on the embedded gVisor netstack.
-// If a brand-new device IP was registered after startup, the netstack is refreshed cleanly
-// so the new IP is immediately reachable on its standard ports.
+// SyncDevices reconciles virtual IPs, active connections, and per-device listeners
+// on the embedded gVisor netstack in-place without restarting the WireGuard tunnel.
 func (w *WireGuardServer) SyncDevices() {
+	w.syncMu.Lock()
+	defer w.syncMu.Unlock()
+
 	w.mu.Lock()
 	if !w.running || w.tnet == nil {
 		w.mu.Unlock()
 		return
 	}
 	ctx := w.runCtx
-	needsRestart := false
-	for _, dev := range w.registry.DeviceTwins() {
-		if ip := dev.IP(); ip.IsValid() && !w.boundIPs[ip] {
-			needsRestart = true
-			break
-		}
-	}
 	w.mu.Unlock()
 
-	if needsRestart {
-		w.Shutdown()
-		if err := w.startNetstack(ctx); err != nil {
-			w.logger.Warn("failed to refresh embedded wireguard netstack for new device IP", "err", err)
-		}
-		return
-	}
-
-	w.syncListenersLocked(ctx)
+	w.reconcileLocked(ctx)
 }
 
-func (w *WireGuardServer) syncListenersLocked(ctx context.Context) {
-	desired := make(map[string]struct {
+func (w *WireGuardServer) reconcileLocked(ctx context.Context) {
+	type desiredItem struct {
 		dev   DeviceTwin
 		proto string
-	})
+	}
+
+	desiredIPs := map[netip.Addr]bool{w.serverIP: true}
+	desiredGroups := make(map[string]bool)
+	desiredListeners := make(map[string]desiredItem)
+
 	for _, dev := range w.registry.DeviceTwins() {
-		if !dev.IP().IsValid() {
+		ip := dev.IP().Unmap()
+		if !ip.IsValid() || ip == w.clientIP {
 			continue
 		}
+		desiredIPs[ip] = true
+		desiredGroups[deviceGroupKey(dev.ID(), ip)] = true
 		for _, proto := range []string{"ssh", "smb", "winrm_http", "winrm_https", "dcom_epmap", "dcom_wmi", "https", "snmp"} {
 			if !DeviceServiceEnabled(dev, proto) {
 				continue
 			}
-			key := listenerKey(dev.ID(), dev.IP(), proto)
-			desired[key] = struct {
-				dev   DeviceTwin
-				proto string
-			}{dev: dev, proto: proto}
+			key := listenerKey(dev.ID(), ip, proto)
+			desiredListeners[key] = desiredItem{dev: dev, proto: proto}
 		}
 	}
 
+	w.mu.Lock()
+	tnet := w.tnet
+	if !w.running || tnet == nil {
+		w.mu.Unlock()
+		return
+	}
+
+	// 1. Collect listeners to close (disabled services or removed devices).
+	var listenersToClose []func()
+	for key, closer := range w.activeListeners {
+		if _, keep := desiredListeners[key]; !keep {
+			listenersToClose = append(listenersToClose, closer)
+			delete(w.activeListeners, key)
+		}
+	}
+
+	// 2. Collect removed device connection groups to cancel and force-close.
+	var groupsToClose []*deviceConnGroup
+	for gKey, grp := range w.devGroups {
+		if !desiredGroups[gKey] {
+			groupsToClose = append(groupsToClose, grp)
+			delete(w.devGroups, gKey)
+		}
+	}
+
+	// 3. Collect removed IPs to strip from gVisor NIC 1 after sockets close.
+	var ipsToRemove []netip.Addr
+	for ip := range w.boundIPs {
+		if ip == w.serverIP {
+			continue
+		}
+		if !desiredIPs[ip] {
+			ipsToRemove = append(ipsToRemove, ip)
+			delete(w.boundIPs, ip)
+		}
+	}
+	w.mu.Unlock()
+
+	// Tear down removed listeners and established connections outside w.mu.
+	for _, closer := range listenersToClose {
+		closer()
+	}
+	for _, grp := range groupsToClose {
+		grp.CloseAll()
+	}
+	for _, ip := range ipsToRemove {
+		if err := tnet.RemoveAddr(ip); err != nil {
+			w.logger.Warn("wg netstack failed to remove virtual IP", "ip", ip.String(), "err", err)
+		}
+	}
+
+	// 4. Add any newly registered virtual IPs to gVisor NIC 1 in-place.
+	w.mu.Lock()
+	var ipsToAdd []netip.Addr
+	for ip := range desiredIPs {
+		if !w.boundIPs[ip] {
+			ipsToAdd = append(ipsToAdd, ip)
+		}
+	}
+	w.mu.Unlock()
+
+	for _, ip := range ipsToAdd {
+		if err := tnet.AddAddr(ip); err != nil {
+			w.logger.Warn("wg netstack failed to add virtual IP", "ip", ip.String(), "err", err)
+			continue
+		}
+		w.mu.Lock()
+		w.boundIPs[ip] = true
+		w.mu.Unlock()
+	}
+
+	// 5. Bind newly desired protocol listeners with per-device connection groups.
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.running || w.tnet == nil {
 		return
 	}
 
-	// Close disabled listeners immediately (producing genuine TCP RST on next probe).
-	for key, closer := range w.activeListeners {
-		if _, keep := desired[key]; !keep {
-			closer()
-			delete(w.activeListeners, key)
-		}
-	}
-
-	// Bind newly enabled listeners.
-	for key, item := range desired {
+	for key, item := range desiredListeners {
 		if _, exists := w.activeListeners[key]; exists {
 			continue
 		}
-		closer := w.bindProtocolOnNetstack(ctx, w.tnet, item.dev, item.proto)
+		ip := item.dev.IP().Unmap()
+		if !w.boundIPs[ip] {
+			continue
+		}
+		gKey := deviceGroupKey(item.dev.ID(), ip)
+		grp := w.devGroups[gKey]
+		if grp == nil {
+			grp = newDeviceConnGroup(ctx)
+			w.devGroups[gKey] = grp
+		}
+		closer := w.bindProtocolOnNetstack(grp, w.tnet, item.dev, item.proto)
 		if closer != nil {
 			w.activeListeners[key] = closer
 		}
 	}
 }
 
-func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *netstack.Net, dev DeviceTwin, proto string) func() {
-	ip := dev.IP()
+func (w *WireGuardServer) bindProtocolOnNetstack(grp *deviceConnGroup, tnet *WGNet, dev DeviceTwin, proto string) func() {
+	ip := dev.IP().Unmap()
 	if !ip.IsValid() {
 		return nil
 	}
+	devCtx := grp.Context()
 
 	switch proto {
 	case "ssh":
@@ -314,14 +394,18 @@ func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *nets
 				if err != nil {
 					return
 				}
-				go func() {
-					defer c.Close()
+				tc, ok := grp.Track(c)
+				if !ok {
+					continue
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
 					if w.netRouter != nil {
-						w.netRouter.DispatchSSH(ctx, d, c)
+						w.netRouter.DispatchSSH(devCtx, d, conn)
 					} else {
-						_ = d.HandleSSH(ctx, c)
+						_ = d.HandleSSH(devCtx, conn)
 					}
-				}()
+				}(tc)
 			}
 		}(dev)
 		return func() { _ = sshLn.Close() }
@@ -342,14 +426,18 @@ func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *nets
 				if err != nil {
 					return
 				}
-				go func() {
-					defer c.Close()
+				tc, ok := grp.Track(c)
+				if !ok {
+					continue
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
 					if w.netRouter != nil {
-						w.netRouter.DispatchSMB(ctx, d, sd, c)
+						w.netRouter.DispatchSMB(devCtx, d, sd, conn)
 					} else {
-						_ = sd.HandleSMB(ctx, c)
+						_ = sd.HandleSMB(devCtx, conn)
 					}
-				}()
+				}(tc)
 			}
 		}(dev, smbDev)
 		return func() { _ = smbLn.Close() }
@@ -374,14 +462,18 @@ func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *nets
 				if err != nil {
 					return
 				}
-				go func() {
-					defer c.Close()
+				tc, ok := grp.Track(c)
+				if !ok {
+					continue
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
 					if w.netRouter != nil {
-						w.netRouter.DispatchDCOM(ctx, d, dd, c, p)
+						w.netRouter.DispatchDCOM(devCtx, d, dd, conn, p)
 					} else {
-						_ = dd.HandleDCOM(ctx, c, p)
+						_ = dd.HandleDCOM(devCtx, conn, p)
 					}
-				}()
+				}(tc)
 			}
 		}(dev, dcomDev, port)
 		return func() { _ = dcomLn.Close() }
@@ -405,6 +497,7 @@ func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *nets
 					winrmDev.HandleWinRM(rw, r)
 				}
 			}),
+			BaseContext:       func(net.Listener) context.Context { return devCtx },
 			ReadHeaderTimeout: 15 * time.Second,
 		}
 		go func() { _ = srv.Serve(ln) }()
@@ -432,6 +525,7 @@ func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *nets
 					winrmDev.HandleWinRM(rw, r)
 				}
 			}),
+			BaseContext:       func(net.Listener) context.Context { return devCtx },
 			ReadHeaderTimeout: 15 * time.Second,
 		}
 		go func() {
@@ -460,6 +554,7 @@ func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *nets
 					devCopy.HandleHTTP(rw, r)
 				}
 			}),
+			BaseContext:       func(net.Listener) context.Context { return devCtx },
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		go func() {
@@ -492,9 +587,9 @@ func (w *WireGuardServer) bindProtocolOnNetstack(ctx context.Context, tnet *nets
 					var resp []byte
 					var dErr error
 					if w.netRouter != nil {
-						resp, dErr = w.netRouter.DispatchSNMP(ctx, d, raddr.String(), payload)
+						resp, dErr = w.netRouter.DispatchSNMP(devCtx, d, raddr.String(), payload)
 					} else {
-						resp, dErr = d.HandleSNMP(ctx, payload)
+						resp, dErr = d.HandleSNMP(devCtx, payload)
 					}
 					if dErr != nil || len(resp) == 0 {
 						return
@@ -526,18 +621,24 @@ func (w *WireGuardServer) ClientConfig() string {
 	return b.String()
 }
 
-// Net returns the underlying gVisor userspace netstack handle (used in tests).
-func (w *WireGuardServer) Net() *netstack.Net {
+// Net returns the underlying gVisor userspace netstack handle (used in tests and diagnostics).
+func (w *WireGuardServer) Net() *WGNet {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.tnet
 }
 
-// Shutdown stops all userspace netstack listeners and closes the WireGuard device.
+// Shutdown stops all userspace netstack listeners, closes active connections, and closes the WireGuard device.
 func (w *WireGuardServer) Shutdown() {
+	w.syncMu.Lock()
+	defer w.syncMu.Unlock()
+
 	w.mu.Lock()
 	active := w.activeListeners
 	w.activeListeners = make(map[string]func())
+	groups := w.devGroups
+	w.devGroups = make(map[string]*deviceConnGroup)
+	w.boundIPs = make(map[netip.Addr]bool)
 	wgDev := w.wgDev
 	w.wgDev = nil
 	w.tnet = nil
@@ -547,9 +648,21 @@ func (w *WireGuardServer) Shutdown() {
 	for _, fn := range active {
 		fn()
 	}
+	for _, grp := range groups {
+		grp.CloseAll()
+	}
 	if wgDev != nil {
 		wgDev.Close()
 	}
+}
+
+func deviceGroupKey(devID string, ip netip.Addr) string {
+	return strings.ToLower(strings.TrimSpace(devID)) + "|" + ip.Unmap().String()
+}
+
+// DeriveTunnelIPs computes the reserved WireGuard server gateway IP and client peer IP for prefix.
+func DeriveTunnelIPs(prefix netip.Prefix) (serverIP, clientIP netip.Addr) {
+	return deriveTunnelIPs(prefix)
 }
 
 func deriveTunnelIPs(prefix netip.Prefix) (serverIP, clientIP netip.Addr) {

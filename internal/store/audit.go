@@ -128,3 +128,9 @@ func (s *Store) ClearAudit(ctx context.Context) error {
 	_, err := s.Exec(ctx, `DELETE FROM audit_logs`)
 	return err
 }
+
+// ClearAuditForTwin deletes all recorded audit entries belonging to a specific twin.
+func (s *Store) ClearAuditForTwin(ctx context.Context, twin string) error {
+	_, err := s.Exec(ctx, `DELETE FROM audit_logs WHERE twin = ?`, strings.ToLower(strings.TrimSpace(twin)))
+	return err
+}

@@ -95,8 +95,14 @@ func main() {
 		}
 	}
 
-	// 4. Scenario Loader (seed initial scenario before binding listeners so any extra devices are registered)
+	// 4. Scenario Loader & Dynamic Twin Manager (seed initial scenario before binding listeners so any extra devices are registered)
 	loader := scenarios.NewLoader(registry, st, faults)
+	loader.SetCA(ca)
+	loader.SetDeviceCIDR(cfg.DeviceCIDR)
+	if cfg.EnableWG {
+		srvIP, cliIP := core.DeriveTunnelIPs(cfg.DeviceCIDR)
+		loader.SetReservedIPs(srvIP, cliIP)
+	}
 	if cfg.ScenarioPath != "" {
 		summary, err := loader.LoadFile(ctx, cfg.ScenarioPath)
 		if err != nil {

@@ -17,9 +17,14 @@ import (
 	"github.com/dustinnoe/simverse/internal/store"
 )
 
-// NetRouter dispatches L4/L7 device protocol traffic (SSH, SNMP, Device HTTPS, SMB, WinRM)
-// to DeviceTwins using either Tier 1 Linux local-route dedicated-IP listeners or
-// localhost port-offset fallback (for non-DedicatedIPOnly devices).
+type fallbackListenerMeta struct {
+	devID string
+	proto string
+}
+
+// NetRouter dispatches L4/L7 device protocol traffic (SSH, SNMP, Device HTTPS, SMB, WinRM, DCOM)
+// to DeviceTwins using either Tier 1 Linux per-device local routes or dynamic localhost port-offset
+// fallback (for non-DedicatedIPOnly devices).
 type NetRouter struct {
 	cidr           netip.Prefix
 	enableNetRoute bool
@@ -39,12 +44,18 @@ type NetRouter struct {
 	ca       *CA
 	logger   *slog.Logger
 
+	syncMu          sync.Mutex // Serializes Start / SyncDevices / Shutdown reconciliations
 	mu              sync.Mutex
 	runCtx          context.Context
-	activeListeners map[string]func() // key: "<deviceID>|<ip>|<proto>"
-	closers         []func()
+	activeListeners map[string]func()               // key: "<deviceID>|<ip>|<proto>"
+	devGroups       map[string]*deviceConnGroup     // key: "<deviceID>|<ip>"
+	managedRoutes   map[netip.Addr]bool             // Linux Tier 1 /32 (/128) routes installed by NetRouter
+	fallbackSlots   map[string]int                  // normalized deviceID -> port slot index
+	fallbackMeta    map[string]fallbackListenerMeta // listenerKey -> (devID, proto)
+	skippedLogged   map[string]bool                 // DedicatedIPOnly devices already logged in fallback mode
 	tier1Mode       bool
 	started         bool
+	observerAdded   bool
 }
 
 // NetRouterConfig configures the NetRouter listeners.
@@ -112,37 +123,48 @@ func NewNetRouter(cfg NetRouterConfig, registry *Registry, faults *FaultEngine, 
 		ca:              ca,
 		logger:          logger,
 		activeListeners: make(map[string]func()),
+		devGroups:       make(map[string]*deviceConnGroup),
+		managedRoutes:   make(map[netip.Addr]bool),
+		fallbackSlots:   make(map[string]int),
+		fallbackMeta:    make(map[string]fallbackListenerMeta),
+		skippedLogged:   make(map[string]bool),
 	}
 }
 
-// Start attempts Tier 1 local route + dedicated-IP listeners on Linux when enabled,
-// and falls back to per-device port-offset listeners on 127.0.0.1 for non-dedicated-IP devices otherwise.
+// Start attempts Tier 1 per-device local routes + dedicated-IP listeners on Linux when enabled,
+// and falls back to dynamic per-device port-offset listeners on 127.0.0.1 for non-dedicated-IP devices otherwise.
 func (nr *NetRouter) Start(ctx context.Context) error {
+	nr.syncMu.Lock()
+	defer nr.syncMu.Unlock()
+
 	nr.mu.Lock()
 	nr.runCtx = ctx
 	nr.started = true
+	addObs := !nr.observerAdded
+	nr.observerAdded = true
 	nr.mu.Unlock()
 
-	if nr.registry != nil {
+	if addObs && nr.registry != nil {
 		nr.registry.AddDeviceObserver(func() {
 			nr.SyncDevices()
 		})
 	}
 
 	if nr.enableNetRoute && runtime.GOOS == "linux" {
-		if err := nr.tryStartTier1(ctx); err == nil {
+		if err := nr.probeTier1(ctx); err == nil {
 			nr.mu.Lock()
 			nr.tier1Mode = true
 			nr.mu.Unlock()
-			nr.SyncDevices()
-			nr.logger.Info("virtual device network active (Tier 1 local route)", "cidr", nr.cidr.String())
+			nr.syncTier1Locked(ctx)
+			nr.logger.Info("virtual device network active (Tier 1 per-device local routes)", "cidr", nr.cidr.String())
 			return nil
 		} else {
 			nr.logger.Warn("Tier 1 local route unavailable; falling back to localhost port-offset addressing for compatible devices", "reason", err)
 		}
 	}
 
-	return nr.startFallbackListeners(ctx)
+	nr.syncFallbackLocked(ctx)
+	return nil
 }
 
 // Tier1Active reports whether Linux kernel local-route dedicated-IP mode is active.
@@ -152,101 +174,425 @@ func (nr *NetRouter) Tier1Active() bool {
 	return nr.tier1Mode
 }
 
-// SyncDevices reconciles per-device dedicated-IP listeners when Tier 1 mode is active.
-// Disabling a service (e.g., sshd) immediately closes its listener so probes receive TCP RST.
+// SyncDevices reconciles per-device listeners, routes, fallback ports, and active connections
+// with the current Registry state. Disabling a service or unloading a device immediately closes
+// its listeners and established connections.
 func (nr *NetRouter) SyncDevices() {
+	nr.syncMu.Lock()
+	defer nr.syncMu.Unlock()
+
 	nr.mu.Lock()
-	if !nr.started || !nr.tier1Mode {
+	if !nr.started {
 		nr.mu.Unlock()
 		return
 	}
 	ctx := nr.runCtx
+	tier1 := nr.tier1Mode
 	nr.mu.Unlock()
 
-	desired := make(map[string]struct {
+	if tier1 {
+		nr.syncTier1Locked(ctx)
+		return
+	}
+	nr.syncFallbackLocked(ctx)
+}
+
+func (nr *NetRouter) syncTier1Locked(ctx context.Context) {
+	type desiredItem struct {
 		dev   DeviceTwin
 		proto string
-	})
+	}
+
+	desiredIPs := make(map[netip.Addr]bool)
+	desiredGroups := make(map[string]bool)
+	desiredListeners := make(map[string]desiredItem)
+
 	for _, dev := range nr.registry.DeviceTwins() {
-		if !dev.IP().IsValid() {
+		ip := dev.IP().Unmap()
+		if !ip.IsValid() {
 			continue
 		}
+		desiredIPs[ip] = true
+		desiredGroups[deviceGroupKey(dev.ID(), ip)] = true
 		for _, proto := range []string{"ssh", "snmp", "https", "smb", "winrm_http", "winrm_https", "dcom_epmap", "dcom_wmi"} {
 			if !DeviceServiceEnabled(dev, proto) {
 				continue
 			}
-			key := listenerKey(dev.ID(), dev.IP(), proto)
-			desired[key] = struct {
-				dev   DeviceTwin
-				proto string
-			}{dev: dev, proto: proto}
+			key := listenerKey(dev.ID(), ip, proto)
+			desiredListeners[key] = desiredItem{dev: dev, proto: proto}
 		}
 	}
 
 	nr.mu.Lock()
-	// Close any listeners that are no longer desired.
+	// 1. Collect removed/disabled listeners.
+	var listenersToClose []func()
 	for key, closer := range nr.activeListeners {
-		if _, keep := desired[key]; !keep {
-			closer()
+		if _, keep := desiredListeners[key]; !keep {
+			listenersToClose = append(listenersToClose, closer)
 			delete(nr.activeListeners, key)
 		}
 	}
-	// Open newly desired listeners.
-	for key, item := range desired {
+
+	// 2. Collect removed device connection groups.
+	var groupsToClose []*deviceConnGroup
+	for gKey, grp := range nr.devGroups {
+		if !desiredGroups[gKey] {
+			groupsToClose = append(groupsToClose, grp)
+			delete(nr.devGroups, gKey)
+		}
+	}
+
+	// 3. Collect removed per-device Linux local routes.
+	var routesToDel []netip.Addr
+	for ip := range nr.managedRoutes {
+		if !desiredIPs[ip] {
+			routesToDel = append(routesToDel, ip)
+			delete(nr.managedRoutes, ip)
+		}
+	}
+	nr.mu.Unlock()
+
+	for _, closer := range listenersToClose {
+		closer()
+	}
+	for _, grp := range groupsToClose {
+		grp.CloseAll()
+	}
+	for _, ip := range routesToDel {
+		if err := delHostRoute(ctx, ip); err != nil {
+			nr.logger.Warn("failed to remove Tier 1 local route", "ip", ip.String(), "err", err)
+		}
+	}
+
+	// 4. Add per-device Linux local routes for any newly loaded IPs before binding sockets.
+	nr.mu.Lock()
+	var routesToAdd []netip.Addr
+	for ip := range desiredIPs {
+		if !nr.managedRoutes[ip] {
+			routesToAdd = append(routesToAdd, ip)
+		}
+	}
+	nr.mu.Unlock()
+
+	for _, ip := range routesToAdd {
+		if _, err := addHostRoute(ctx, ip); err != nil {
+			nr.logger.Warn("failed to add Tier 1 local route", "ip", ip.String(), "err", err)
+			continue
+		}
+		nr.mu.Lock()
+		nr.managedRoutes[ip] = true
+		nr.mu.Unlock()
+	}
+
+	// 5. Bind newly desired Tier 1 listeners.
+	nr.mu.Lock()
+	defer nr.mu.Unlock()
+	if !nr.started {
+		return
+	}
+	for key, item := range desiredListeners {
 		if _, exists := nr.activeListeners[key]; exists {
 			continue
 		}
-		closer, err := nr.bindTier1Listener(ctx, item.dev, item.proto)
+		ip := item.dev.IP().Unmap()
+		gKey := deviceGroupKey(item.dev.ID(), ip)
+		grp := nr.devGroups[gKey]
+		if grp == nil {
+			grp = newDeviceConnGroup(ctx)
+			nr.devGroups[gKey] = grp
+		}
+		closer, err := nr.bindTier1Listener(grp, item.dev, item.proto)
 		if err != nil {
 			nr.logger.Warn("failed to bind Tier 1 device listener",
-				"device", item.dev.ID(), "ip", item.dev.IP().String(), "proto", item.proto, "err", err)
+				"device", item.dev.ID(), "ip", ip.String(), "proto", item.proto, "err", err)
 			continue
 		}
 		if closer != nil {
 			nr.activeListeners[key] = closer
 		}
 	}
-	nr.mu.Unlock()
 }
 
-// Shutdown closes all active device protocol listeners.
-func (nr *NetRouter) Shutdown() {
+func (nr *NetRouter) syncFallbackLocked(ctx context.Context) {
+	type desiredItem struct {
+		dev   DeviceTwin
+		proto string
+	}
+
+	desiredDevIDs := make(map[string]bool)
+	desiredGroups := make(map[string]bool)
+	desiredListeners := make(map[string]desiredItem)
+
+	for _, dev := range nr.registry.DeviceTwins() {
+		id := strings.ToLower(strings.TrimSpace(dev.ID()))
+		if IsDedicatedIPOnly(dev) {
+			nr.mu.Lock()
+			alreadyLogged := nr.skippedLogged[id]
+			nr.skippedLogged[id] = true
+			nr.mu.Unlock()
+			if !alreadyLogged {
+				nr.logger.Info("skipping localhost fallback ports for dedicated-IP device (use Tier 1 local route or Tier 2 WireGuard virtual IP)",
+					"device", dev.ID(), "vendor", dev.Vendor(), "ip", dev.IP().String())
+			}
+			continue
+		}
+
+		ip := dev.IP().Unmap()
+		desiredDevIDs[id] = true
+		desiredGroups[deviceGroupKey(dev.ID(), ip)] = true
+		for _, proto := range []string{"ssh", "https", "snmp"} {
+			if !DeviceServiceEnabled(dev, proto) {
+				continue
+			}
+			key := listenerKey(dev.ID(), ip, proto)
+			desiredListeners[key] = desiredItem{dev: dev, proto: proto}
+		}
+	}
+
 	nr.mu.Lock()
-	closers := nr.closers
-	nr.closers = nil
+	// 1. Collect removed/disabled fallback listeners.
+	var listenersToClose []func()
+	var removedMeta []fallbackListenerMeta
+	for key, closer := range nr.activeListeners {
+		if _, keep := desiredListeners[key]; !keep {
+			listenersToClose = append(listenersToClose, closer)
+			delete(nr.activeListeners, key)
+			if meta, ok := nr.fallbackMeta[key]; ok {
+				removedMeta = append(removedMeta, meta)
+				delete(nr.fallbackMeta, key)
+			}
+		}
+	}
+
+	// 2. Collect removed device connection groups.
+	var groupsToClose []*deviceConnGroup
+	for gKey, grp := range nr.devGroups {
+		if !desiredGroups[gKey] {
+			groupsToClose = append(groupsToClose, grp)
+			delete(nr.devGroups, gKey)
+		}
+	}
+
+	// 3. Release fallback port slots and skip logs for unloaded devices.
+	for id := range nr.fallbackSlots {
+		if !desiredDevIDs[id] {
+			delete(nr.fallbackSlots, id)
+		}
+	}
+	for id := range nr.skippedLogged {
+		if _, ok := nr.registry.LookupDeviceByID(id); !ok {
+			delete(nr.skippedLogged, id)
+		}
+	}
+	nr.mu.Unlock()
+
+	for _, closer := range listenersToClose {
+		closer()
+	}
+	for _, grp := range groupsToClose {
+		grp.CloseAll()
+	}
+	for _, meta := range removedMeta {
+		nr.registry.DeleteDeviceFallbackPort(meta.devID, meta.proto)
+	}
+
+	// 4. Bind newly desired fallback listeners using stable per-device port slots.
+	nr.mu.Lock()
+	defer nr.mu.Unlock()
+	if !nr.started {
+		return
+	}
+
+	for key, item := range desiredListeners {
+		if _, exists := nr.activeListeners[key]; exists {
+			continue
+		}
+		dev := item.dev
+		id := strings.ToLower(strings.TrimSpace(dev.ID()))
+		slot := nr.allocFallbackSlotLocked(id)
+		offset := nr.basePort + slot*10
+
+		gKey := deviceGroupKey(dev.ID(), dev.IP().Unmap())
+		grp := nr.devGroups[gKey]
+		if grp == nil {
+			grp = newDeviceConnGroup(ctx)
+			nr.devGroups[gKey] = grp
+		}
+
+		closer, addr, err := nr.bindFallbackListener(grp, dev, item.proto, offset)
+		if err != nil {
+			nr.logger.Warn("failed to bind fallback device listener",
+				"device", dev.ID(), "proto", item.proto, "err", err)
+			continue
+		}
+		if closer != nil {
+			nr.activeListeners[key] = closer
+			nr.fallbackMeta[key] = fallbackListenerMeta{devID: dev.ID(), proto: item.proto}
+			nr.registry.SetDeviceFallbackPort(dev.ID(), item.proto, addr)
+		}
+	}
+}
+
+func (nr *NetRouter) allocFallbackSlotLocked(devID string) int {
+	if slot, ok := nr.fallbackSlots[devID]; ok {
+		return slot
+	}
+	used := make(map[int]bool, len(nr.fallbackSlots))
+	for _, s := range nr.fallbackSlots {
+		used[s] = true
+	}
+	for slot := 0; ; slot++ {
+		if !used[slot] {
+			nr.fallbackSlots[devID] = slot
+			return slot
+		}
+	}
+}
+
+func (nr *NetRouter) bindFallbackListener(grp *deviceConnGroup, dev DeviceTwin, proto string, offset int) (func(), string, error) {
+	switch proto {
+	case "ssh":
+		ln, err := listenWithFallback("tcp", fmt.Sprintf("127.0.0.1:%d", offset))
+		if err != nil {
+			return nil, "", err
+		}
+		go nr.acceptSSHLoop(grp, ln, dev)
+		return func() { _ = ln.Close() }, ln.Addr().String(), nil
+
+	case "https":
+		ln, err := listenWithFallback("tcp", fmt.Sprintf("127.0.0.1:%d", offset+1))
+		if err != nil {
+			return nil, "", err
+		}
+		closer := nr.serveDeviceHTTPListener(grp, dev, ln, true)
+		return closer, ln.Addr().String(), nil
+
+	case "snmp":
+		pc, err := listenPacketWithFallback("udp", fmt.Sprintf("127.0.0.1:%d", offset+2))
+		if err != nil {
+			return nil, "", err
+		}
+		go nr.acceptSNMPLoop(grp, pc, dev)
+		return func() { _ = pc.Close() }, pc.LocalAddr().String(), nil
+
+	default:
+		return nil, "", nil
+	}
+}
+
+// Shutdown closes all active device protocol listeners, terminates established connections,
+// and removes any Linux Tier 1 local host routes installed by NetRouter.
+func (nr *NetRouter) Shutdown() {
+	nr.syncMu.Lock()
+	defer nr.syncMu.Unlock()
+
+	nr.mu.Lock()
 	active := nr.activeListeners
 	nr.activeListeners = make(map[string]func())
+	groups := nr.devGroups
+	nr.devGroups = make(map[string]*deviceConnGroup)
+	routes := nr.managedRoutes
+	nr.managedRoutes = make(map[netip.Addr]bool)
+	meta := nr.fallbackMeta
+	nr.fallbackMeta = make(map[string]fallbackListenerMeta)
+	nr.fallbackSlots = make(map[string]int)
+	nr.skippedLogged = make(map[string]bool)
 	nr.started = false
 	nr.mu.Unlock()
 
-	for _, fn := range closers {
-		fn()
-	}
 	for _, fn := range active {
 		fn()
 	}
+	for _, grp := range groups {
+		grp.CloseAll()
+	}
+	if nr.registry != nil {
+		for _, m := range meta {
+			nr.registry.DeleteDeviceFallbackPort(m.devID, m.proto)
+		}
+	}
+	if len(routes) > 0 {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		for ip := range routes {
+			_ = delHostRoute(cleanupCtx, ip)
+		}
+	}
 }
 
-func (nr *NetRouter) tryStartTier1(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "ip", "route", "add", "local", nr.cidr.String(), "dev", "lo")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(string(out))
-		if !strings.Contains(strings.ToLower(msg), "file exists") {
-			return fmt.Errorf("ip route add local %s dev lo: %w (%s)", nr.cidr.String(), err, msg)
-		}
+func (nr *NetRouter) probeTier1(ctx context.Context) error {
+	probeIP := nr.probeIP()
+	if !probeIP.IsValid() {
+		return fmt.Errorf("no valid probe IP in CIDR %s", nr.cidr.String())
+	}
+	added, err := addHostRoute(ctx, probeIP)
+	if err != nil {
+		return err
+	}
+	if added {
+		_ = delHostRoute(ctx, probeIP)
 	}
 	return nil
 }
 
-func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, proto string) (func(), error) {
-	ipStr := dev.IP().String()
+func (nr *NetRouter) probeIP() netip.Addr {
+	if nr.registry != nil {
+		if devs := nr.registry.DeviceTwins(); len(devs) > 0 && devs[0].IP().IsValid() {
+			return devs[0].IP().Unmap()
+		}
+	}
+	base := nr.cidr.Masked().Addr()
+	if base.Is4() {
+		b := base.As4()
+		return netip.AddrFrom4([4]byte{b[0], b[1], b[2], 1})
+	}
+	return base
+}
+
+func hostRoutePrefix(ip netip.Addr) string {
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return ip.String() + "/32"
+	}
+	return ip.String() + "/128"
+}
+
+func addHostRoute(ctx context.Context, ip netip.Addr) (added bool, err error) {
+	prefix := hostRoutePrefix(ip)
+	cmd := exec.CommandContext(ctx, "ip", "route", "add", "local", prefix, "dev", "lo")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(strings.ToLower(msg), "file exists") {
+			return false, nil
+		}
+		return false, fmt.Errorf("ip route add local %s dev lo: %w (%s)", prefix, err, msg)
+	}
+	return true, nil
+}
+
+func delHostRoute(ctx context.Context, ip netip.Addr) error {
+	prefix := hostRoutePrefix(ip)
+	cmd := exec.CommandContext(ctx, "ip", "route", "del", "local", prefix, "dev", "lo")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(out))
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "no such process") || strings.Contains(lower, "not found") {
+			return nil
+		}
+		return fmt.Errorf("ip route del local %s dev lo: %w (%s)", prefix, err, msg)
+	}
+	return nil
+}
+
+func (nr *NetRouter) bindTier1Listener(grp *deviceConnGroup, dev DeviceTwin, proto string) (func(), error) {
+	ipStr := dev.IP().Unmap().String()
 	switch proto {
 	case "ssh":
 		ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", ipStr, nr.sshPort))
 		if err != nil {
 			return nil, err
 		}
-		go nr.acceptSSHLoop(ctx, ln, dev)
+		go nr.acceptSSHLoop(grp, ln, dev)
 		return func() { _ = ln.Close() }, nil
 
 	case "smb":
@@ -258,7 +604,7 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 		if err != nil {
 			return nil, err
 		}
-		go nr.acceptSMBLoop(ctx, ln, dev, smbDev)
+		go nr.acceptSMBLoop(grp, ln, dev, smbDev)
 		return func() { _ = ln.Close() }, nil
 
 	case "snmp":
@@ -266,7 +612,7 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 		if err != nil {
 			return nil, err
 		}
-		go nr.acceptSNMPLoop(ctx, pc, dev)
+		go nr.acceptSNMPLoop(grp, pc, dev)
 		return func() { _ = pc.Close() }, nil
 
 	case "https":
@@ -274,7 +620,7 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 		if err != nil {
 			return nil, err
 		}
-		return nr.serveDeviceHTTPListener(dev, ln, true), nil
+		return nr.serveDeviceHTTPListener(grp, dev, ln, true), nil
 
 	case "winrm_http":
 		winrmDev, ok := dev.(WinRMTwin)
@@ -285,7 +631,7 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 		if err != nil {
 			return nil, err
 		}
-		return nr.serveWinRMListener(dev, winrmDev, "winrm", ln, false), nil
+		return nr.serveWinRMListener(grp, dev, winrmDev, "winrm", ln, false), nil
 
 	case "winrm_https":
 		winrmDev, ok := dev.(WinRMTwin)
@@ -296,7 +642,7 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 		if err != nil {
 			return nil, err
 		}
-		return nr.serveWinRMListener(dev, winrmDev, "winrm_https", ln, true), nil
+		return nr.serveWinRMListener(grp, dev, winrmDev, "winrm_https", ln, true), nil
 
 	case "dcom_epmap":
 		dcomDev, ok := dev.(DCOMTwin)
@@ -307,7 +653,7 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 		if err != nil {
 			return nil, err
 		}
-		go nr.acceptDCOMLoop(ctx, ln, dev, dcomDev, nr.dcomEpmapPort)
+		go nr.acceptDCOMLoop(grp, ln, dev, dcomDev, nr.dcomEpmapPort)
 		return func() { _ = ln.Close() }, nil
 
 	case "dcom_wmi":
@@ -319,7 +665,7 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 		if err != nil {
 			return nil, err
 		}
-		go nr.acceptDCOMLoop(ctx, ln, dev, dcomDev, nr.dcomWMIPort)
+		go nr.acceptDCOMLoop(grp, ln, dev, dcomDev, nr.dcomWMIPort)
 		return func() { _ = ln.Close() }, nil
 
 	default:
@@ -327,12 +673,14 @@ func (nr *NetRouter) bindTier1Listener(ctx context.Context, dev DeviceTwin, prot
 	}
 }
 
-func (nr *NetRouter) serveDeviceHTTPListener(dev DeviceTwin, ln net.Listener, useTLS bool) func() {
+func (nr *NetRouter) serveDeviceHTTPListener(grp *deviceConnGroup, dev DeviceTwin, ln net.Listener, useTLS bool) func() {
 	devCopy := dev
+	devCtx := grp.Context()
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			nr.DispatchDeviceHTTP(devCopy, w, r)
 		}),
+		BaseContext:       func(net.Listener) context.Context { return devCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	serveLn := ln
@@ -348,12 +696,14 @@ func (nr *NetRouter) serveDeviceHTTPListener(dev DeviceTwin, ln net.Listener, us
 	}
 }
 
-func (nr *NetRouter) serveWinRMListener(dev DeviceTwin, winrmDev WinRMTwin, proto string, ln net.Listener, useTLS bool) func() {
+func (nr *NetRouter) serveWinRMListener(grp *deviceConnGroup, dev DeviceTwin, winrmDev WinRMTwin, proto string, ln net.Listener, useTLS bool) func() {
 	devCopy := dev
+	devCtx := grp.Context()
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			nr.DispatchWinRM(devCopy, winrmDev, proto, w, r)
 		}),
+		BaseContext:       func(net.Listener) context.Context { return devCtx },
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	serveLn := ln
@@ -367,60 +717,6 @@ func (nr *NetRouter) serveWinRMListener(dev DeviceTwin, winrmDev WinRMTwin, prot
 		_ = srv.Close()
 		_ = ln.Close()
 	}
-}
-
-func (nr *NetRouter) startFallbackListeners(ctx context.Context) error {
-	devices := nr.registry.DeviceTwins()
-	for idx, dev := range devices {
-		// DedicatedIPOnly devices (such as Windows endpoints) never use alternate localhost ports;
-		// they are exposed exclusively on their dedicated virtual IP (Tier 1 or Tier 2 WireGuard).
-		if IsDedicatedIPOnly(dev) {
-			nr.logger.Info("skipping localhost fallback ports for dedicated-IP device (use Tier 1 local route or Tier 2 WireGuard virtual IP)",
-				"device", dev.ID(), "vendor", dev.Vendor(), "ip", dev.IP().String())
-			continue
-		}
-
-		offset := nr.basePort + idx*10
-
-		// Fallback SSH listener
-		if DeviceServiceEnabled(dev, "ssh") {
-			if sshLn, err := listenWithFallback("tcp", fmt.Sprintf("127.0.0.1:%d", offset)); err == nil {
-				addr := sshLn.Addr().String()
-				nr.registry.SetDeviceFallbackPort(dev.ID(), "ssh", addr)
-				nr.mu.Lock()
-				nr.closers = append(nr.closers, func() { _ = sshLn.Close() })
-				nr.mu.Unlock()
-				go nr.acceptSSHLoop(ctx, sshLn, dev)
-			} else {
-				nr.logger.Warn("failed to bind fallback SSH listener", "device", dev.ID(), "err", err)
-			}
-		}
-
-		// Fallback Device HTTPS listener
-		if DeviceServiceEnabled(dev, "https") {
-			if httpsLn, err := listenWithFallback("tcp", fmt.Sprintf("127.0.0.1:%d", offset+1)); err == nil {
-				addr := httpsLn.Addr().String()
-				nr.registry.SetDeviceFallbackPort(dev.ID(), "https", addr)
-				closer := nr.serveDeviceHTTPListener(dev, httpsLn, true)
-				nr.mu.Lock()
-				nr.closers = append(nr.closers, closer)
-				nr.mu.Unlock()
-			}
-		}
-
-		// Fallback SNMP UDP listener
-		if DeviceServiceEnabled(dev, "snmp") {
-			if snmpPC, err := listenPacketWithFallback("udp", fmt.Sprintf("127.0.0.1:%d", offset+2)); err == nil {
-				addr := snmpPC.LocalAddr().String()
-				nr.registry.SetDeviceFallbackPort(dev.ID(), "snmp", addr)
-				nr.mu.Lock()
-				nr.closers = append(nr.closers, func() { _ = snmpPC.Close() })
-				nr.mu.Unlock()
-				go nr.acceptSNMPLoop(ctx, snmpPC, dev)
-			}
-		}
-	}
-	return nil
 }
 
 func listenWithFallback(network, addr string) (net.Listener, error) {
@@ -439,11 +735,16 @@ func listenPacketWithFallback(network, addr string) (net.PacketConn, error) {
 	return net.ListenPacket(network, "127.0.0.1:0")
 }
 
-func (nr *NetRouter) acceptSSHLoop(ctx context.Context, ln net.Listener, pinned DeviceTwin) {
+func (nr *NetRouter) acceptSSHLoop(grp *deviceConnGroup, ln net.Listener, pinned DeviceTwin) {
+	devCtx := grp.Context()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
+		}
+		tc, ok := grp.Track(conn)
+		if !ok {
+			continue
 		}
 		go func(c net.Conn) {
 			defer c.Close()
@@ -455,25 +756,31 @@ func (nr *NetRouter) acceptSSHLoop(ctx context.Context, ln net.Listener, pinned 
 				nr.logger.Debug("ssh connection to unassigned virtual ip", "local_addr", c.LocalAddr().String())
 				return
 			}
-			nr.DispatchSSH(ctx, dev, c)
-		}(conn)
+			nr.DispatchSSH(devCtx, dev, c)
+		}(tc)
 	}
 }
 
-func (nr *NetRouter) acceptSMBLoop(ctx context.Context, ln net.Listener, dev DeviceTwin, smbDev SMBTwin) {
+func (nr *NetRouter) acceptSMBLoop(grp *deviceConnGroup, ln net.Listener, dev DeviceTwin, smbDev SMBTwin) {
+	devCtx := grp.Context()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
+		tc, ok := grp.Track(conn)
+		if !ok {
+			continue
+		}
 		go func(c net.Conn) {
 			defer c.Close()
-			nr.DispatchSMB(ctx, dev, smbDev, c)
-		}(conn)
+			nr.DispatchSMB(devCtx, dev, smbDev, c)
+		}(tc)
 	}
 }
 
-func (nr *NetRouter) acceptSNMPLoop(ctx context.Context, pc net.PacketConn, pinned DeviceTwin) {
+func (nr *NetRouter) acceptSNMPLoop(grp *deviceConnGroup, pc net.PacketConn, pinned DeviceTwin) {
+	devCtx := grp.Context()
 	buf := make([]byte, 65535)
 	for {
 		n, remoteAddr, err := pc.ReadFrom(buf)
@@ -496,7 +803,7 @@ func (nr *NetRouter) acceptSNMPLoop(ctx context.Context, pc net.PacketConn, pinn
 			if dev == nil {
 				return
 			}
-			resp, err := nr.DispatchSNMP(ctx, dev, raddr.String(), payload)
+			resp, err := nr.DispatchSNMP(devCtx, dev, raddr.String(), payload)
 			if err != nil || len(resp) == 0 {
 				return
 			}
@@ -557,16 +864,21 @@ func (nr *NetRouter) DispatchSMB(ctx context.Context, dev DeviceTwin, smbDev SMB
 	nr.recordDeviceAudit(ctx, "smb", dev, "CONNECT", "/smb", remoteAddr, status, time.Since(start), faultDesc)
 }
 
-func (nr *NetRouter) acceptDCOMLoop(ctx context.Context, ln net.Listener, dev DeviceTwin, dcomDev DCOMTwin, port int) {
+func (nr *NetRouter) acceptDCOMLoop(grp *deviceConnGroup, ln net.Listener, dev DeviceTwin, dcomDev DCOMTwin, port int) {
+	devCtx := grp.Context()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
+		tc, ok := grp.Track(conn)
+		if !ok {
+			continue
+		}
 		go func(c net.Conn) {
 			defer c.Close()
-			nr.DispatchDCOM(ctx, dev, dcomDev, c, port)
-		}(conn)
+			nr.DispatchDCOM(devCtx, dev, dcomDev, c, port)
+		}(tc)
 	}
 }
 
@@ -687,5 +999,5 @@ func (nr *NetRouter) recordDeviceAudit(ctx context.Context, proto string, dev De
 }
 
 func listenerKey(devID string, ip netip.Addr, proto string) string {
-	return strings.ToLower(devID) + "|" + ip.String() + "|" + proto
+	return strings.ToLower(strings.TrimSpace(devID)) + "|" + ip.Unmap().String() + "|" + proto
 }

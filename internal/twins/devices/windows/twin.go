@@ -72,6 +72,23 @@ func (t *Twin) SetServiceChangeHook(fn func()) {
 	t.mu.Unlock()
 }
 
+// Close releases in-memory WinRM shells, DCOM object handles, and callbacks when the twin is unloaded.
+func (t *Twin) Close(ctx context.Context) error {
+	t.mu.Lock()
+	t.onServiceChange = nil
+	clear(t.winrmShells)
+	dcom := t.dcomMgr
+	t.dcomMgr = nil
+	t.mu.Unlock()
+
+	if dcom != nil {
+		dcom.mu.Lock()
+		clear(dcom.objects)
+		dcom.mu.Unlock()
+	}
+	return nil
+}
+
 func (t *Twin) notifyServiceChange() {
 	t.mu.Lock()
 	fn := t.onServiceChange

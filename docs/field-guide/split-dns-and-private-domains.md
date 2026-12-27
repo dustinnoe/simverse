@@ -52,11 +52,12 @@ If `simversed` is stopped, normal web browsing and corporate tools remain comple
 
 ## Inside Simverse's Embedded DNS Server (`internal/core/dns.go`)
 
-Simverse embeds a lightweight DNS server powered by `github.com/miekg/dns` listening on both `:53/udp` and `:53/tcp`. When an `A` (IPv4) query arrives, `DNSServer.handleQuery` resolves it in three deterministic steps:
+Simverse embeds a lightweight authoritative DNS server powered by `github.com/miekg/dns` listening on both `:53/udp` and `:53/tcp` (with a short 5-second A-record TTL so dynamic topology changes propagate quickly). When an `A` (IPv4) query arrives, `DNSServer.handleQuery` resolves it in four deterministic steps:
 
 1. **Exact `DeviceTwin` hostname lookup:** Simverse checks its live `Registry` for registered network devices. Queries for `fw01.net.simverse` or `sw01.net.simverse` return the device's dedicated virtual IP inside `10.10.0.0/16` (`10.10.0.1`, `10.10.0.2`).
-2. **Wildcard `*.<TLD>` fallback:** Any other hostname matching `*.simverse` (including `github.simverse`, `jira.simverse`, `slack.simverse`, `admin.simverse`, or any custom twin you add) returns `SIMVERSE_DNS_INGRESS_IP` (default `127.0.0.1`).
-3. **Out-of-scope domains:** If a non-`.simverse` query reaches the server directly, Simverse returns `NXDOMAIN` by default—or forwards it upstream if `SIMVERSE_DNS_UPSTREAM` is explicitly configured.
+2. **Registered `SaaSTwin` and `admin.<TLD>` lookup:** Queries matching `admin.<TLD>` or any registered SaaS twin hostname (`github.simverse`, `api.github.simverse`, `jira.simverse`, `slack.simverse`) return `SIMVERSE_DNS_INGRESS_IP` (default `127.0.0.1`).
+3. **Strict `NXDOMAIN` for unregistered or unloaded `*.<TLD>` names:** Any other hostname inside `.<TLD>`—including a device or SaaS twin that was dynamically unloaded—immediately returns an authoritative `NXDOMAIN` (never falling back to `127.0.0.1` and never forwarding upstream).
+4. **Out-of-scope domains:** If a non-`.simverse` query reaches the server directly, Simverse returns `NXDOMAIN` by default—or forwards it upstream if `SIMVERSE_DNS_UPSTREAM` is explicitly configured.
 
 !!! tip "Decoupling client config from deployment location"
     Because automation scripts reference hostnames (`https://github.simverse`, `https://fw01.net.simverse`) rather than IP addresses, switching between a local Docker container and a remote cloud VM requires zero code changes—only updating the Split-DNS target IP and `SIMVERSE_DNS_INGRESS_IP`.

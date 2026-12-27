@@ -133,6 +133,16 @@ func ServeConnWithOptions(ctx context.Context, conn net.Conn, opts ServerOptions
 	}
 	defer sshConn.Close()
 
+	connDone := make(chan struct{})
+	defer close(connDone)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = sshConn.Close()
+		case <-connDone:
+		}
+	}()
+
 	go ssh.DiscardRequests(reqs)
 
 	lineEnd := opts.LineEnding

@@ -18,6 +18,35 @@ type Seeder interface {
 	SeedBytes(ctx context.Context, raw []byte) (map[string]any, error)
 }
 
+// UnloadDeviceResult summarizes resources cleaned up when unloading a DeviceTwin.
+type UnloadDeviceResult struct {
+	ID            string `json:"id"`
+	Vendor        string `json:"vendor"`
+	IP            string `json:"ip"`
+	Hostname      string `json:"hostname"`
+	FaultsRemoved int    `json:"faults_removed"`
+	StatePurged   bool   `json:"state_purged"`
+	AuditPurged   bool   `json:"audit_purged"`
+}
+
+// UnloadSaaSResult summarizes resources cleaned up when unloading a SaaSTwin.
+type UnloadSaaSResult struct {
+	Name          string   `json:"name"`
+	Hostnames     []string `json:"hostnames"`
+	FaultsRemoved int      `json:"faults_removed"`
+	StatePurged   bool     `json:"state_purged"`
+	AuditPurged   bool     `json:"audit_purged"`
+}
+
+// TwinManager orchestrates dynamic runtime loading and unloading of Device and SaaS twins.
+type TwinManager interface {
+	LoadDeviceBytes(ctx context.Context, raw []byte, overrideID string, replace bool) (DeviceSummary, error)
+	UnloadDevice(ctx context.Context, id string, purgeAudit bool) (UnloadDeviceResult, error)
+	UnloadDevices(ctx context.Context, ids []string, vendor string, all bool, purgeAudit bool) ([]UnloadDeviceResult, error)
+	LoadSaaSBytes(ctx context.Context, raw []byte, replace bool) (SaaSSummary, error)
+	UnloadSaaS(ctx context.Context, name string, purgeAudit bool) (UnloadSaaSResult, error)
+}
+
 // WGConfigProvider supplies the WireGuard client profile for GET /_admin/wg-client.conf.
 type WGConfigProvider interface {
 	ClientConfig() string
@@ -31,6 +60,7 @@ type AdminHandler struct {
 	faults   *FaultEngine
 	ca       *CA
 	seeder   Seeder
+	twins    TwinManager
 	wg       WGConfigProvider
 	mux      *http.ServeMux
 }
@@ -46,9 +76,16 @@ func NewAdminHandler(registry *Registry, st *store.Store, faults *FaultEngine, c
 		wg:       wg,
 		mux:      http.NewServeMux(),
 	}
+	if tm, ok := seeder.(TwinManager); ok {
+		a.twins = tm
+	}
 
 	a.mux.HandleFunc("/_admin/health", a.handleHealth)
 	a.mux.HandleFunc("/_admin/twins", a.handleTwins)
+	a.mux.HandleFunc("/_admin/twins/devices", a.handleTwinDevices)
+	a.mux.HandleFunc("/_admin/twins/devices/{id}", a.handleTwinDeviceByID)
+	a.mux.HandleFunc("/_admin/twins/saas", a.handleTwinSaaS)
+	a.mux.HandleFunc("/_admin/twins/saas/{name}", a.handleTwinSaaSByName)
 	a.mux.HandleFunc("/_admin/reset", a.handleReset)
 	a.mux.HandleFunc("/_admin/seed", a.handleSeed)
 	a.mux.HandleFunc("/_admin/faults", a.handleFaults)
@@ -63,6 +100,14 @@ func NewAdminHandler(registry *Registry, st *store.Store, faults *FaultEngine, c
 // SetSeeder wires the scenario seeder after construction if needed.
 func (a *AdminHandler) SetSeeder(s Seeder) {
 	a.seeder = s
+	if tm, ok := s.(TwinManager); ok {
+		a.twins = tm
+	}
+}
+
+// SetTwinManager wires the dynamic twin lifecycle manager explicitly if separate from Seeder.
+func (a *AdminHandler) SetTwinManager(tm TwinManager) {
+	a.twins = tm
 }
 
 // SetWGProvider wires the WireGuard provider after construction if needed.
@@ -103,6 +148,227 @@ func (a *AdminHandler) handleTwins(w http.ResponseWriter, r *http.Request) {
 		"saas":    saas,
 		"devices": devs,
 	})
+}
+
+func (a *AdminHandler) handleTwinDevices(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		_, devs := a.registry.Summaries()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count":   len(devs),
+			"devices": devs,
+		})
+
+	case http.MethodPost:
+		if a.twins == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "dynamic twin manager not configured")
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+			return
+		}
+		replace := strings.EqualFold(r.URL.Query().Get("replace"), "true")
+		summary, err := a.twins.LoadDeviceBytes(r.Context(), raw, "", replace)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"status": "loaded",
+			"device": summary,
+		})
+
+	case http.MethodDelete:
+		if a.twins == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "dynamic twin manager not configured")
+			return
+		}
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		if r.Body != nil {
+			raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if err != nil {
+				writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+				return
+			}
+			if len(strings.TrimSpace(string(raw))) > 0 {
+				if err := json.Unmarshal(raw, &req); err != nil {
+					writeJSONError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+					return
+				}
+			}
+		}
+		vendor := strings.TrimSpace(r.URL.Query().Get("vendor"))
+		all := strings.EqualFold(r.URL.Query().Get("all"), "true")
+		purgeAudit := strings.EqualFold(r.URL.Query().Get("purge_audit"), "true")
+		if len(req.IDs) == 0 && vendor == "" && !all {
+			writeJSONError(w, http.StatusBadRequest, "specify ids in request body, ?vendor=..., or ?all=true to unload devices")
+			return
+		}
+		results, err := a.twins.UnloadDevices(r.Context(), req.IDs, vendor, all, purgeAudit)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":  "unloaded",
+			"count":   len(results),
+			"devices": results,
+		})
+
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *AdminHandler) handleTwinDeviceByID(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSONError(w, http.StatusBadRequest, "device id must not be empty")
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		summary, ok := a.registry.DeviceSummaryByID(id)
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "device twin not found: "+id)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device": summary,
+		})
+
+	case http.MethodPut:
+		if a.twins == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "dynamic twin manager not configured")
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+			return
+		}
+		summary, err := a.twins.LoadDeviceBytes(r.Context(), raw, id, true)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "loaded",
+			"device": summary,
+		})
+
+	case http.MethodDelete:
+		if a.twins == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "dynamic twin manager not configured")
+			return
+		}
+		purgeAudit := strings.EqualFold(r.URL.Query().Get("purge_audit"), "true")
+		res, err := a.twins.UnloadDevice(r.Context(), id, purgeAudit)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "unloaded",
+			"device": res,
+		})
+
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *AdminHandler) handleTwinSaaS(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		saas, _ := a.registry.Summaries()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": len(saas),
+			"saas":  saas,
+		})
+
+	case http.MethodPost:
+		if a.twins == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "dynamic twin manager not configured")
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+			return
+		}
+		replace := strings.EqualFold(r.URL.Query().Get("replace"), "true")
+		summary, err := a.twins.LoadSaaSBytes(r.Context(), raw, replace)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"status": "loaded",
+			"saas":   summary,
+		})
+
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *AdminHandler) handleTwinSaaSByName(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if name == "" {
+		writeJSONError(w, http.StatusBadRequest, "saas twin name must not be empty")
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		twin, ok := a.registry.LookupSaaSByName(name)
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "saas twin not found: "+name)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"saas": SaaSSummary{
+				Name:      twin.Name(),
+				Hostnames: twin.Hostnames(),
+			},
+		})
+
+	case http.MethodDelete:
+		if a.twins == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "dynamic twin manager not configured")
+			return
+		}
+		purgeAudit := strings.EqualFold(r.URL.Query().Get("purge_audit"), "true")
+		res, err := a.twins.UnloadSaaS(r.Context(), name, purgeAudit)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "unloaded",
+			"saas":   res,
+		})
+
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func writeTwinManagerError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrConflict):
+		writeJSONError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, err.Error())
+	default:
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+	}
 }
 
 func (a *AdminHandler) handleReset(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +516,9 @@ func (a *AdminHandler) handleRollback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if a.registry != nil {
+		a.registry.NotifyDevicesChanged()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":   "rolled_back",

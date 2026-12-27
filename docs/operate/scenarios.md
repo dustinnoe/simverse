@@ -69,7 +69,11 @@ curl -s -X POST http://127.0.0.1:9090/_admin/seed \
   --data-binary @examples/scenarios/incident-response.yaml
 ```
 
-Setting `reset_first: true` guarantees a clean slate before applying seed records.
+Setting `reset_first: true` resets persisted state on currently registered twins and clears active faults before applying seed records. To also manage topology dynamically when switching scenarios:
+
+- Set **`prune_devices: true`** to cleanly unload any currently registered device twin not listed under `devices`.
+- Specify **`remove_devices: [ws01, ws02]`** to unload specific device IDs cleanly as part of a scenario payload.
+- Changing a device's `vendor`, `ip`, or `hostname` for an existing `id` automatically unloads the prior instance and replaces it cleanly.
 
 ## Included Example Scenarios
 

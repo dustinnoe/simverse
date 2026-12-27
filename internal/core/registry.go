@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,6 +11,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+)
+
+// Sentinel errors returned by Registry and lifecycle operations.
+var (
+	ErrConflict = errors.New("conflict")
+	ErrNotFound = errors.New("not found")
 )
 
 // SaaSTwin handles HTTP/HTTPS traffic routed by hostname (e.g., "github.simverse").
@@ -66,6 +73,12 @@ type PortPolicyTwin interface {
 // a service (such as OpenSSH sshd) is started, stopped, installed, or removed at runtime.
 type ServiceChangeNotifier interface {
 	SetServiceChangeHook(fn func())
+}
+
+// ClosableTwin is an optional interface implemented by twins that hold in-memory
+// sessions, handles, or background workers requiring cleanup when unloaded.
+type ClosableTwin interface {
+	Close(ctx context.Context) error
 }
 
 // DeviceServiceEnabled returns whether dev should listen on the given protocol.
@@ -156,14 +169,64 @@ func (r *Registry) RegisterSaaS(t SaaSTwin) error {
 	if name == "" {
 		return fmt.Errorf("saas twin name must not be empty")
 	}
-	r.saasByName[name] = t
+
+	hosts := make([]string, 0, len(t.Hostnames()))
 	for _, h := range t.Hostnames() {
 		norm := normalizeHost(h)
-		if norm != "" {
-			r.saasByHost[norm] = t
+		if norm == "" {
+			continue
+		}
+		if norm == "admin."+r.tld {
+			return fmt.Errorf("%w: hostname %q is reserved for the admin control plane", ErrConflict, norm)
+		}
+		if existing, ok := r.saasByHost[norm]; ok && strings.ToLower(strings.TrimSpace(existing.Name())) != name {
+			return fmt.Errorf("%w: hostname %q is already assigned to SaaS twin %q", ErrConflict, norm, existing.Name())
+		}
+		if existingDev, ok := r.devicesByHost[norm]; ok {
+			return fmt.Errorf("%w: hostname %q is already assigned to device twin %q", ErrConflict, norm, existingDev.ID())
+		}
+		hosts = append(hosts, norm)
+	}
+
+	// Clean up previous hostname mappings if replacing an existing SaaS twin.
+	if prev, ok := r.saasByName[name]; ok {
+		for _, h := range prev.Hostnames() {
+			norm := normalizeHost(h)
+			if cur, exists := r.saasByHost[norm]; exists && cur == prev {
+				delete(r.saasByHost, norm)
+			}
 		}
 	}
+
+	r.saasByName[name] = t
+	for _, norm := range hosts {
+		r.saasByHost[norm] = t
+	}
 	return nil
+}
+
+// UnregisterSaaS removes a registered SaaS twin and its hostname bindings.
+func (r *Registry) UnregisterSaaS(name string) (SaaSTwin, bool) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return nil, false
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	prev, ok := r.saasByName[key]
+	if !ok {
+		return nil, false
+	}
+	delete(r.saasByName, key)
+	for _, h := range prev.Hostnames() {
+		norm := normalizeHost(h)
+		if cur, exists := r.saasByHost[norm]; exists && cur == prev {
+			delete(r.saasByHost, norm)
+		}
+	}
+	return prev, true
 }
 
 // RegisterDevice registers or updates a network DeviceTwin by ID, IP, and Hostname.
@@ -172,20 +235,51 @@ func (r *Registry) RegisterDevice(d DeviceTwin) error {
 	if id == "" {
 		return fmt.Errorf("device twin id must not be empty")
 	}
-	if !d.IP().IsValid() {
+	ip := d.IP().Unmap()
+	if !ip.IsValid() {
 		return fmt.Errorf("device twin %q has invalid IP", id)
 	}
+	host := normalizeHost(d.Hostname())
 
 	r.mu.Lock()
-	// Clean up previous IP/host mapping if replacing an existing ID.
+	if existing, ok := r.devicesByIP[ip]; ok && strings.ToLower(strings.TrimSpace(existing.ID())) != id {
+		r.mu.Unlock()
+		return fmt.Errorf("%w: IP %s is already assigned to device %q", ErrConflict, ip.String(), existing.ID())
+	}
+	if host != "" {
+		if host == "admin."+r.tld {
+			r.mu.Unlock()
+			return fmt.Errorf("%w: hostname %q is reserved for the admin control plane", ErrConflict, host)
+		}
+		if existing, ok := r.devicesByHost[host]; ok && strings.ToLower(strings.TrimSpace(existing.ID())) != id {
+			r.mu.Unlock()
+			return fmt.Errorf("%w: hostname %q is already assigned to device %q", ErrConflict, host, existing.ID())
+		}
+		if existingSaaS, ok := r.saasByHost[host]; ok {
+			r.mu.Unlock()
+			return fmt.Errorf("%w: hostname %q is already assigned to SaaS twin %q", ErrConflict, host, existingSaaS.Name())
+		}
+	}
+
+	// Clean up previous IP/host mapping and hook if replacing an existing ID.
 	if prev, ok := r.devicesByID[id]; ok {
-		delete(r.devicesByIP, prev.IP())
-		delete(r.devicesByHost, normalizeHost(prev.Hostname()))
+		if prevNotifier, ok := prev.(ServiceChangeNotifier); ok {
+			prevNotifier.SetServiceChangeHook(nil)
+		}
+		prevIP := prev.IP().Unmap()
+		if cur, exists := r.devicesByIP[prevIP]; exists && cur == prev {
+			delete(r.devicesByIP, prevIP)
+		}
+		prevHost := normalizeHost(prev.Hostname())
+		if cur, exists := r.devicesByHost[prevHost]; exists && cur == prev {
+			delete(r.devicesByHost, prevHost)
+		}
+		delete(r.fallbackPorts, id)
 	}
 	r.devicesByID[id] = d
-	r.devicesByIP[d.IP()] = d
-	if h := normalizeHost(d.Hostname()); h != "" {
-		r.devicesByHost[h] = d
+	r.devicesByIP[ip] = d
+	if host != "" {
+		r.devicesByHost[host] = d
 	}
 	if notifier, ok := d.(ServiceChangeNotifier); ok {
 		notifier.SetServiceChangeHook(r.NotifyDevicesChanged)
@@ -197,6 +291,43 @@ func (r *Registry) RegisterDevice(d DeviceTwin) error {
 		fn()
 	}
 	return nil
+}
+
+// UnregisterDevice removes a DeviceTwin from all registry indexes, detaches its service
+// change hook, clears its fallback port entries, and synchronously notifies observers
+// so network listeners, routes, and active connections are torn down immediately.
+func (r *Registry) UnregisterDevice(id string) (DeviceTwin, bool) {
+	key := strings.ToLower(strings.TrimSpace(id))
+	if key == "" {
+		return nil, false
+	}
+
+	r.mu.Lock()
+	prev, ok := r.devicesByID[key]
+	if !ok {
+		r.mu.Unlock()
+		return nil, false
+	}
+	if notifier, ok := prev.(ServiceChangeNotifier); ok {
+		notifier.SetServiceChangeHook(nil)
+	}
+	delete(r.devicesByID, key)
+	prevIP := prev.IP().Unmap()
+	if cur, exists := r.devicesByIP[prevIP]; exists && cur == prev {
+		delete(r.devicesByIP, prevIP)
+	}
+	prevHost := normalizeHost(prev.Hostname())
+	if cur, exists := r.devicesByHost[prevHost]; exists && cur == prev {
+		delete(r.devicesByHost, prevHost)
+	}
+	delete(r.fallbackPorts, key)
+	observers := slices.Clone(r.observers)
+	r.mu.Unlock()
+
+	for _, fn := range observers {
+		fn()
+	}
+	return prev, true
 }
 
 // AddDeviceObserver registers a callback invoked whenever devices are added or toggle services.
@@ -229,6 +360,26 @@ func (r *Registry) SetDeviceFallbackPort(deviceID, proto, addr string) {
 		r.fallbackPorts[id] = make(map[string]string)
 	}
 	r.fallbackPorts[id][proto] = addr
+}
+
+// DeleteDeviceFallbackPort removes a single protocol fallback port mapping for a device.
+func (r *Registry) DeleteDeviceFallbackPort(deviceID, proto string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id := strings.ToLower(strings.TrimSpace(deviceID))
+	if ports := r.fallbackPorts[id]; ports != nil {
+		delete(ports, proto)
+		if len(ports) == 0 {
+			delete(r.fallbackPorts, id)
+		}
+	}
+}
+
+// ClearDeviceFallbackPorts removes all localhost fallback port mappings for a device.
+func (r *Registry) ClearDeviceFallbackPorts(deviceID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.fallbackPorts, strings.ToLower(strings.TrimSpace(deviceID)))
 }
 
 // LookupSaaSByHost finds a SaaS twin matching an inbound Host / SNI header.
@@ -302,6 +453,54 @@ func (r *Registry) DeviceTwins() []DeviceTwin {
 	return out
 }
 
+// DeviceSummaryByID returns the JSON-ready summary for a single registered DeviceTwin.
+func (r *Registry) DeviceSummaryByID(id string) (DeviceSummary, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	key := strings.ToLower(strings.TrimSpace(id))
+	d, ok := r.devicesByID[key]
+	if !ok {
+		return DeviceSummary{}, false
+	}
+	return r.buildDeviceSummaryLocked(d), true
+}
+
+func (r *Registry) buildDeviceSummaryLocked(d DeviceTwin) DeviceSummary {
+	id := strings.ToLower(strings.TrimSpace(d.ID()))
+	var fb map[string]string
+	if len(r.fallbackPorts[id]) > 0 {
+		fb = make(map[string]string, len(r.fallbackPorts[id]))
+		for k, v := range r.fallbackPorts[id] {
+			fb[k] = v
+		}
+	}
+	active := make(map[string]int)
+	standardPorts := map[string]int{
+		"ssh":         22,
+		"dcom_epmap":  135,
+		"snmp":        161,
+		"https":       443,
+		"smb":         445,
+		"winrm_http":  5985,
+		"winrm_https": 5986,
+		"dcom_wmi":    49152,
+	}
+	for proto, port := range standardPorts {
+		if DeviceServiceEnabled(d, proto) {
+			active[proto] = port
+		}
+	}
+	return DeviceSummary{
+		ID:            d.ID(),
+		Vendor:        d.Vendor(),
+		IP:            d.IP().String(),
+		Hostname:      d.Hostname(),
+		DedicatedIP:   IsDedicatedIPOnly(d),
+		ActivePorts:   active,
+		FallbackPorts: fb,
+	}
+}
+
 // Summaries returns JSON-ready summaries of all registered SaaS and Device twins.
 func (r *Registry) Summaries() ([]SaaSSummary, []DeviceSummary) {
 	r.mu.RLock()
@@ -320,39 +519,7 @@ func (r *Registry) Summaries() ([]SaaSSummary, []DeviceSummary) {
 
 	devs := make([]DeviceSummary, 0, len(r.devicesByID))
 	for _, d := range r.devicesByID {
-		id := strings.ToLower(d.ID())
-		var fb map[string]string
-		if len(r.fallbackPorts[id]) > 0 {
-			fb = make(map[string]string, len(r.fallbackPorts[id]))
-			for k, v := range r.fallbackPorts[id] {
-				fb[k] = v
-			}
-		}
-		active := make(map[string]int)
-		standardPorts := map[string]int{
-			"ssh":         22,
-			"dcom_epmap":  135,
-			"snmp":        161,
-			"https":       443,
-			"smb":         445,
-			"winrm_http":  5985,
-			"winrm_https": 5986,
-			"dcom_wmi":    49152,
-		}
-		for proto, port := range standardPorts {
-			if DeviceServiceEnabled(d, proto) {
-				active[proto] = port
-			}
-		}
-		devs = append(devs, DeviceSummary{
-			ID:            d.ID(),
-			Vendor:        d.Vendor(),
-			IP:            d.IP().String(),
-			Hostname:      d.Hostname(),
-			DedicatedIP:   IsDedicatedIPOnly(d),
-			ActivePorts:   active,
-			FallbackPorts: fb,
-		})
+		devs = append(devs, r.buildDeviceSummaryLocked(d))
 	}
 	sort.Slice(devs, func(i, j int) bool { return devs[i].ID < devs[j].ID })
 
