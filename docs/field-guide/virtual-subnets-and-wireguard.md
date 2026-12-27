@@ -17,25 +17,23 @@ If a simulated Palo Alto firewall and a simulated Cisco switch both listened on 
 
 To make standard tools (`ssh`, `snmpget`, Ansible, Netmiko) work on default ports without custom port mappings, Simverse assigns each `DeviceTwin` its own IPv4 address from a configurable RFC 1918 private CIDR block—by default **`10.10.0.0/16`** (`65,534` usable host addresses, starting with `10.10.0.1` for `fw01` and `10.10.0.2` for `sw01`).
 
-## Tier 1: Linux Local Loopback Routing + `LocalAddr()` Dispatch
+## Tier 1: Linux Per-Device Local Loopback Routes
 
 Creating individual virtual network interfaces (`veth` pairs or dummy NICs) for dozens or hundreds of simulated devices adds OS overhead and setup complexity.
 
-On Linux hosts and Docker containers granted `CAP_NET_ADMIN`, Simverse uses a single Linux kernel routing feature inside `internal/core/netrouter.go`:
+On Linux hosts and Docker containers granted `CAP_NET_ADMIN`, Simverse installs a per-device local host route inside `internal/core/netrouter.go` for each loaded twin:
 
 ```bash
-ip route add local 10.10.0.0/16 dev lo
+ip route add local 10.10.0.1/32 dev lo
 ```
 
-A `local` route tells the Linux kernel that *every* IP address in `10.10.0.0/16` belongs to the local host and should be delivered to local sockets rather than forwarded out a physical gateway.
+A `local` host route tells the Linux kernel that `10.10.0.1` belongs to the local host and should be delivered to local sockets bound to that IP rather than forwarded out a physical gateway.
 
-Simverse then binds wildcard listeners on `0.0.0.0:22` (TCP) and `0.0.0.0:161` (UDP):
+Simverse then binds dedicated listeners on that device's active ports (for example, `10.10.0.1:22`, `10.10.0.1:443`, `10.10.0.2:161`) and tracks established connections per device:
 
-1. When a client connects to `10.10.0.1:22`, the kernel routes the SYN packet to Simverse's wildcard TCP listener.
-2. `NetRouter` inspects `conn.LocalAddr()`, which preserves the exact destination IP the client dialed (`10.10.0.1`).
-3. `Registry.LookupDeviceByIP` resolves `10.10.0.1` to the Palo Alto `DeviceTwin`, applies L4 fault injection and audit logging, and invokes `HandleSSH`.
-
-With one route and one socket per protocol, a single process can answer on thousands of distinct IP addresses.
+1. When a client connects to `10.10.0.1:22`, the kernel delivers the SYN packet directly to the Palo Alto `DeviceTwin`'s SSH listener.
+2. `NetRouter` applies L4 fault injection and audit logging, then invokes `HandleSSH`.
+3. When the device is dynamically unloaded (or `simversed` shuts down), `NetRouter` closes its listeners, cancels and force-closes active connections, and deletes `local 10.10.0.1/32 dev lo` so the IP leaves no residual route or ICMP listener in the kernel.
 
 ## Tier 2: Why Windows and Cloud VMs Need Embedded WireGuard
 
@@ -49,8 +47,8 @@ To make `10.10.0.0/16` reachable natively from Windows laptops and across cloud 
 ```mermaid
 flowchart TB
     subgraph T1["Tier 1: Linux Host / Container (CAP_NET_ADMIN)"]
-        LClient["Client: ssh admin@10.10.0.1"] --> LRoute["Linux Kernel Local Route\nip route add local 10.10.0.0/16 dev lo"]
-        LRoute --> LWild["Wildcard Socket (0.0.0.0:22)\nDispatches via conn.LocalAddr()"]
+        LClient["Client: ssh admin@10.10.0.1"] --> LRoute["Linux Kernel Local Route\nip route add local 10.10.0.1/32 dev lo"]
+        LRoute --> LBind["Per-Device Socket (10.10.0.1:22)\nRemoved cleanly on unload"]
     end
 
     subgraph T2["Tier 2: Windows Workstation / Remote Cloud VM"]
@@ -58,7 +56,7 @@ flowchart TB
         WGClient -->|"Encrypted UDP :51820"| WGServer["Embedded wireguard-go +\ngVisor Userspace Netstack"]
     end
 
-    LWild --> Dev["DeviceTwin Registry\nfw01 (10.10.0.1) · sw01 (10.10.0.2)"]
+    LBind --> Dev["DeviceTwin Registry\nfw01 (10.10.0.1) · sw01 (10.10.0.2)"]
     WGServer --> Dev
 ```
 
@@ -67,7 +65,7 @@ flowchart TB
 Normally, running a VPN server inside a Docker container requires `/dev/net/tun` and privileged host kernel access to create a virtual network interface. Simverse eliminates that requirement by combining two pure-Go libraries:
 
 1. **`golang.zx2c4.com/wireguard` (`wireguard-go`):** Implements the WireGuard cryptographic tunnel (Curve25519 key exchange, ChaCha20-Poly1305 packet encryption) over a single exposed UDP port (**`:51820/udp`**).
-2. **`wireguard/tun/netstack` (gVisor userspace TCP/IP stack):** Instead of handing decrypted IP packets to the Linux kernel, WireGuard feeds them directly into an in-process Go TCP/IP stack. Simverse binds every registered `DeviceTwin` IP (`10.10.0.1`, `10.10.0.2`, ...) along with SSH (`:22`), HTTPS (`:443` with the dynamic CA), and SNMP (`:161`) directly inside this userspace stack.
+2. **Direct gVisor userspace TCP/IP stack (`internal/core/wgnet.go`):** Instead of handing decrypted IP packets to the Linux kernel, WireGuard feeds them directly into an in-process `gvisor.dev/gvisor/pkg/tcpip/stack` instance. Simverse assigns each registered `DeviceTwin` IP onto NIC 1 with `AddProtocolAddress`, binds its enabled protocol listeners (SSH, SMB, WinRM, DCOM, HTTPS, SNMP) with `SO_REUSEADDR`, and strips the IP in-place via `RemoveAddress` when a twin is unloaded—without restarting the WireGuard tunnel or disrupting other running devices.
 
 ### Zero-Friction Client Onboarding
 
@@ -82,8 +80,8 @@ The profile sets `AllowedIPs = 10.10.0.0/16`, meaning WireGuard routes *only* tr
 ## Key Takeaways
 
 - L4 device protocols (SSH, SNMP) lack hostname headers, so Simverse assigns each `DeviceTwin` a dedicated IP inside `10.10.0.0/16`.
-- **Tier 1** uses `ip route add local 10.10.0.0/16 dev lo` and `conn.LocalAddr()` inspection on Linux to serve an entire `/16` from wildcard sockets.
-- **Tier 2** embeds `wireguard-go` and **gVisor userspace netstack** on `:51820/udp`, giving Windows hosts and remote cloud clients direct encrypted access to `10.10.0.0/16` without host TUN drivers or routing hacks.
+- **Tier 1** installs per-device `ip route add local <ip>/32 dev lo` host routes on Linux and deletes them when a twin is unloaded or `simversed` stops.
+- **Tier 2** embeds `wireguard-go` and **gVisor userspace netstack** on `:51820/udp`, adding and removing device IPs in-place so Windows hosts and remote cloud clients get direct encrypted access to `10.10.0.0/16` without tunnel restarts or stale IPs.
 
 ---
 

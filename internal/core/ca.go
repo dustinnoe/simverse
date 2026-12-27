@@ -236,6 +236,33 @@ func (c *CA) CertForHost(host string) (*tls.Certificate, error) {
 	return tlsCert, nil
 }
 
+// Evict removes any cached leaf certificates for the given hostnames or IP literals.
+func (c *CA) Evict(hosts ...string) {
+	if c == nil || len(hosts) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, h := range hosts {
+		norm := normalizeHost(h)
+		if norm != "" {
+			delete(c.cache, norm)
+		}
+	}
+}
+
+// CacheHas reports whether a leaf certificate for host is currently cached.
+func (c *CA) CacheHas(host string) bool {
+	if c == nil {
+		return false
+	}
+	norm := normalizeHost(host)
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	_, ok := c.cache[norm]
+	return ok
+}
+
 func randomSerial() (*big.Int, error) {
 	limit := new(big.Int).Lsh(big.NewInt(1), 128)
 	n, err := rand.Int(rand.Reader, limit)

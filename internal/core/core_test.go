@@ -74,13 +74,32 @@ func TestDynamicCAAndTLSHandshake(t *testing.T) {
 	}
 }
 
+type stubSaaS struct {
+	name  string
+	hosts []string
+}
+
+func (s *stubSaaS) Name() string                         { return s.name }
+func (s *stubSaaS) Hostnames() []string                  { return s.hosts }
+func (s *stubSaaS) Handler() http.Handler                { return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }) }
+func (s *stubSaaS) Seed(context.Context, map[string]any) error { return nil }
+func (s *stubSaaS) Reset(context.Context) error          { return nil }
+
 func TestEmbeddedSplitDNS(t *testing.T) {
 	reg := NewRegistry("simverse")
-	_ = reg.RegisterDevice(&stubDevice{
+	if err := reg.RegisterSaaS(&stubSaaS{
+		name:  "github",
+		hosts: []string{"github.simverse", "api.github.simverse"},
+	}); err != nil {
+		t.Fatalf("register stub saas: %v", err)
+	}
+	if err := reg.RegisterDevice(&stubDevice{
 		id:   "fw01",
 		ip:   netip.MustParseAddr("10.10.0.1"),
 		host: "fw01.net.simverse",
-	})
+	}); err != nil {
+		t.Fatalf("register stub device: %v", err)
+	}
 
 	dnsSrv, err := NewDNSServer("127.0.0.1:0", "simverse", "127.0.0.1", "", reg, nil)
 	if err != nil {
@@ -93,15 +112,17 @@ func TestEmbeddedSplitDNS(t *testing.T) {
 
 	c := &dns.Client{Net: "udp"}
 
-	// 1. SaaS wildcard resolves to ingress IP
-	m := new(dns.Msg)
-	m.SetQuestion("github.simverse.", dns.TypeA)
-	r, _, err := c.Exchange(m, dnsSrv.Addr())
-	if err != nil {
-		t.Fatalf("dns exchange github.simverse: %v", err)
-	}
-	if len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != "127.0.0.1" {
-		t.Fatalf("unexpected github.simverse answer: %+v", r.Answer)
+	// 1. Registered SaaS twin & admin host resolve to ingress IP
+	for _, host := range []string{"github.simverse.", "admin.simverse."} {
+		m := new(dns.Msg)
+		m.SetQuestion(host, dns.TypeA)
+		r, _, err := c.Exchange(m, dnsSrv.Addr())
+		if err != nil {
+			t.Fatalf("dns exchange %s: %v", host, err)
+		}
+		if len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != "127.0.0.1" {
+			t.Fatalf("unexpected %s answer: %+v", host, r.Answer)
+		}
 	}
 
 	// 2. Registered device resolves to its dedicated virtual IP
@@ -115,7 +136,30 @@ func TestEmbeddedSplitDNS(t *testing.T) {
 		t.Fatalf("unexpected fw01 answer: %+v", r2.Answer)
 	}
 
-	// 3. Unrelated domain returns NXDOMAIN when no upstream is set
+	// 3. Unregistered hostname under .simverse returns NXDOMAIN (never falls back to 127.0.0.1)
+	mGhost := new(dns.Msg)
+	mGhost.SetQuestion("ghost.net.simverse.", dns.TypeA)
+	rGhost, _, err := c.Exchange(mGhost, dnsSrv.Addr())
+	if err != nil {
+		t.Fatalf("dns exchange ghost.net.simverse: %v", err)
+	}
+	if rGhost.Rcode != dns.RcodeNameError {
+		t.Fatalf("expected NXDOMAIN for unregistered ghost.net.simverse, got rcode %d answer=%+v", rGhost.Rcode, rGhost.Answer)
+	}
+
+	// 4. Unloading fw01 immediately causes fw01.net.simverse to return NXDOMAIN
+	if _, ok := reg.UnregisterDevice("fw01"); !ok {
+		t.Fatalf("expected UnregisterDevice(fw01) to succeed")
+	}
+	rAfter, _, err := c.Exchange(m2, dnsSrv.Addr())
+	if err != nil {
+		t.Fatalf("dns exchange fw01 after unload: %v", err)
+	}
+	if rAfter.Rcode != dns.RcodeNameError {
+		t.Fatalf("expected NXDOMAIN for unloaded fw01.net.simverse, got rcode %d answer=%+v", rAfter.Rcode, rAfter.Answer)
+	}
+
+	// 5. Unrelated domain returns NXDOMAIN when no upstream is set
 	m3 := new(dns.Msg)
 	m3.SetQuestion("example.com.", dns.TypeA)
 	r3, _, err := c.Exchange(m3, dnsSrv.Addr())
