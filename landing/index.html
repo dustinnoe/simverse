@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simverse — Deterministic Enterprise Network, Endpoint &amp; SaaS Simulation Engine</title>
-  <meta name="description" content="Simverse simulates 7 enterprise network device vendors (86 profiles), high-fidelity Linux & Windows endpoints, multi-hop routed topologies, and stateful SaaS APIs behind *.simverse and 10.10.0.0/16 inside a single Go binary.">
+  <meta name="description" content="Simverse simulates 7 enterprise network device vendors (86 profiles), high-fidelity Linux & Windows endpoints, multi-hop routed topologies, and stateful SaaS APIs behind *.simverse and 10.10.0.0/16 inside a single Go binary — built for testing production network tools, automation, and CI/CD pipelines.">
   <meta name="simverse-release" content="v0.1.0-alpha.3">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
@@ -33,7 +33,7 @@
         </div>
 
         <nav class="nav-links" aria-label="Primary navigation">
-          <a class="nav-link" href="#range">Live Range</a>
+          <a class="nav-link" href="#range">Live Demo</a>
           <a class="nav-link" href="#twins">Twins &amp; Fleet</a>
           <a class="nav-link" href="#fidelity">Fidelity</a>
           <a class="nav-link" href="#topology">Network Modeling</a>
@@ -42,12 +42,12 @@
         </nav>
 
         <div class="topbar-actions">
-          <a class="btn btn-ghost btn-sm" href="https://github.com/dustinnoe/simverse" target="_blank" rel="noopener noreferrer">
+          <a class="btn btn-ghost btn-sm btn-github" href="https://github.com/dustinnoe/simverse" target="_blank" rel="noopener noreferrer" aria-label="Simverse on GitHub">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a10.96 10.96 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.42.36.79 1.07.79 2.15v3.19c0 .31.21.66.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
-            GitHub
+            <span class="btn-label">GitHub</span>
           </a>
           <a class="btn btn-volt btn-sm" href="./docs/">
-            Read Docs
+            Docs
             <span aria-hidden="true">&rarr;</span>
           </a>
         </div>
@@ -62,13 +62,13 @@
             <div class="hero-copy">
               <div class="telemetry-strip">
                 <span class="live-indicator"></span>
-                <span>RELEASE <a class="release-inline" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.3" target="_blank" rel="noopener noreferrer" data-release-tag>v0.1.0-alpha.3</a></span>
+                <span class="strip-item">RELEASE <a class="release-inline" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.3" target="_blank" rel="noopener noreferrer" data-release-tag>v0.1.0-alpha.3</a></span>
                 <span class="sep">/</span>
-                <span><strong>12 TWINS</strong> &middot; <strong>86+ PROFILES</strong></span>
+                <span class="strip-item"><strong>12 TWINS</strong> &middot; <strong>86 PROFILES</strong></span>
                 <span class="sep">/</span>
-                <span>CIDR <strong>10.10.0.0/16</strong></span>
+                <span class="strip-item">CIDR <strong>10.10.0.0/16</strong></span>
                 <span class="sep">/</span>
-                <span>TLD <strong>*.simverse</strong></span>
+                <span class="strip-item">TLD <strong>*.simverse</strong></span>
               </div>
 
               <h1>
@@ -78,14 +78,15 @@
 
               <p class="hero-lead">
                 Simulate multi-vendor enterprise infrastructure&mdash;7 network appliance families,
-                scanner-grade Windows and Linux hosts, multi-hop routed topologies, and stateful SaaS APIs&mdash;inside
-                one compiled Go binary. Built for security automation, vulnerability scanner testing, and network engineering without virtual machine sprawl.
+                high-fidelity Windows and Linux hosts, multi-hop routed topologies, and stateful SaaS APIs&mdash;inside
+                one compiled Go binary. Built for testing production network tools, configuration management, observability pipelines,
+                IT automation, and CI/CD workflows without virtual machine sprawl.
               </p>
 
               <div class="hero-actions">
                 <button type="button" class="btn btn-volt btn-lg" id="hero-launch-sim">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-                  Run Containment Drill
+                  Run Live Simulation
                 </button>
                 <a class="btn btn-outline btn-lg" href="#topology">
                   Explore Multi-Hop Routing
@@ -148,15 +149,15 @@
         </div>
       </section>
 
-      <!-- Interactive Cyber-Range Topology & Packet Simulator -->
+      <!-- Interactive Simulation & Packet Flow -->
       <section class="section" id="range">
         <div class="container">
           <div class="section-head">
-            <span class="eyebrow">01 // Interactive Cyber-Range Simulator</span>
-            <h2>Trace live packets across SaaS twins and dedicated device IPs</h2>
+            <span class="eyebrow">01 // Interactive Simulation Preview</span>
+            <h2>Trace live requests across SaaS twins and dedicated device IPs</h2>
             <p>
-              Select a simulation drill, toggle chaos fault injection, and press <strong>Execute</strong>.
-              Watch requests route through embedded Split-DNS and WireGuard/TUN into stateful SaaS &amp; firewall twins,
+              Select a workflow drill, toggle chaos fault injection, and press <strong>Execute</strong>.
+              Watch requests route through embedded Split-DNS and WireGuard/TUN into stateful SaaS &amp; network twins,
               while streaming real <code>/_admin/audit</code> logs and device CLI output.
             </p>
           </div>
@@ -167,7 +168,7 @@
               <div class="drill-tabs" role="tablist" aria-label="Simulation drills">
                 <button type="button" class="drill-tab active" role="tab" aria-selected="true" data-drill="containment">
                   <span class="drill-num">01</span>
-                  SOAR Containment
+                  Cross-Stack Workflow
                   <span class="drill-meta">5 twins</span>
                 </button>
                 <button type="button" class="drill-tab" role="tab" aria-selected="false" data-drill="chaos">
@@ -199,7 +200,7 @@
                   <span id="btn-play-text">Execute Drill</span>
                 </button>
                 <button type="button" class="btn btn-outline btn-sm" id="btn-step">Step &rarr;|</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-reset">Reset Range</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-reset">Reset</button>
               </div>
 
               <div class="ctrl-group fault-toggles" aria-label="Live fault injection toggles">
@@ -222,34 +223,36 @@
             <!-- Main split viewport: Topology SVG + Telemetry Console -->
             <div class="range-body">
               <div class="topo-stage">
-                <svg id="range-svg" viewBox="0 0 820 450" role="img" aria-label="Interactive Simverse network topology">
-                  <defs>
-                    <marker id="mk-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                      <path d="M1 2 L9 5 L1 8 z" fill="#52525b"/>
-                    </marker>
-                    <marker id="mk-lime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-                      <path d="M1 2 L9 5 L1 8 z" fill="#a3e635"/>
-                    </marker>
-                    <marker id="mk-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-                      <path d="M1 2 L9 5 L1 8 z" fill="#818cf8"/>
-                    </marker>
-                    <marker id="mk-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-                      <path d="M1 2 L9 5 L1 8 z" fill="#f97316"/>
-                    </marker>
-                  </defs>
-                  <g id="svg-zones"></g>
-                  <g id="svg-links"></g>
-                  <g id="svg-packets"></g>
-                  <g id="svg-nodes"></g>
-                </svg>
+                <div class="topo-scroll-wrap">
+                  <svg id="range-svg" viewBox="0 0 820 450" role="img" aria-label="Interactive Simverse network topology">
+                    <defs>
+                      <marker id="mk-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                        <path d="M1 2 L9 5 L1 8 z" fill="#52525b"/>
+                      </marker>
+                      <marker id="mk-lime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                        <path d="M1 2 L9 5 L1 8 z" fill="#a3e635"/>
+                      </marker>
+                      <marker id="mk-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                        <path d="M1 2 L9 5 L1 8 z" fill="#818cf8"/>
+                      </marker>
+                      <marker id="mk-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                        <path d="M1 2 L9 5 L1 8 z" fill="#f97316"/>
+                      </marker>
+                    </defs>
+                    <g id="svg-zones"></g>
+                    <g id="svg-links"></g>
+                    <g id="svg-packets"></g>
+                    <g id="svg-nodes"></g>
+                  </svg>
+                </div>
 
                 <div class="topo-footer">
                   <div class="legend">
                     <span class="lg"><i style="background:#a3e635"></i>HTTPS SaaS (*.simverse)</span>
                     <span class="lg"><i style="background:#818cf8"></i>TUN / WireGuard (10.10.0.0/16)</span>
-                    <span class="lg"><i style="background:#f97316"></i>Fault / Containment</span>
+                    <span class="lg"><i style="background:#f97316"></i>Fault / Change</span>
                   </div>
-                  <span class="mono muted">Click any node to inspect state</span>
+                  <span class="mono muted">Tap any node to inspect state</span>
                 </div>
               </div>
 
@@ -316,7 +319,7 @@
               <span class="metric-num mono">v1</span>
               <span class="metric-label">Declarative Linux &amp; Windows Schemas</span>
             </div>
-            <div class="metric-cell">
+            <div class="metric-cell metric-cell-wide">
               <span class="metric-num mono">3</span>
               <span class="metric-label">Stateful SaaS API Twins</span>
             </div>
@@ -326,7 +329,7 @@
           <div class="filter-bar" role="tablist" aria-label="Filter simulated twins by category">
             <button type="button" class="filter-pill active" role="tab" aria-selected="true" data-twin-filter="all">All Twins (12)</button>
             <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="network">Network Appliances (7)</button>
-            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="endpoint">Linux &amp; Windows Endpoints (2)</button>
+            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="endpoint">Linux &amp; Windows (2)</button>
             <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="saas">SaaS APIs (3)</button>
           </div>
 
@@ -340,7 +343,7 @@
               <h3>Cisco Network Appliances</h3>
               <p>
                 Covers <strong>10 Cisco OS families</strong>&mdash;IOS, IOS XE, NX-OS, ASA, IOS XR, FTD, Viptela SD-WAN, ISE, AsyncOS, and WLC&mdash;with
-                family-accurate SSH banners, SNMPv1/v2c (<code>CISCO-PRODUCTS-MIB</code>), HTTPS WebUI, and live port shutdown state.
+                family-accurate SSH banners, SNMPv1/v2c (<code>CISCO-PRODUCTS-MIB</code>), HTTPS WebUI, and live port state.
               </p>
               <div class="twin-specs">
                 <span>SSH :22</span><span>SNMP :161</span><span>HTTPS :443</span>
@@ -469,7 +472,7 @@
               <h3>Linux Server</h3>
               <p>
                 Ubuntu 24.04/22.04, Debian 12, and RHEL/Rocky 9 over OpenSSH with bare-metal/VM/cloud DMI presets, multi-NIC OS networking,
-                block storage &amp; mounts, <code>dpkg</code>/<code>rpm</code> inventories, live <code>systemd</code> services, security posture, and POSIX/Bash shell.
+                block storage &amp; mounts, <code>dpkg</code>/<code>rpm</code> inventories, live <code>systemd</code> services, system config files, and POSIX/Bash shell.
               </p>
               <div class="twin-specs">
                 <span>OpenSSH :22</span><span>dpkg / rpm</span><span>JSON Schema v1</span>
@@ -484,9 +487,9 @@
                 <code class="twin-addr">github.simverse</code>
               </div>
               <h3>GitHub Twin</h3>
-              <p>Repositories, issues, comments, pull requests &amp; merges, collaborator removal, PAT revocation, and real outbound HTTP webhook delivery.</p>
+              <p>Repositories, issues, comments, pull requests &amp; merges, collaborator management, PAT revocation, and real outbound HTTP webhook delivery.</p>
               <div class="twin-specs">
-                <span>REST v3</span><span>Webhooks</span><span>PAT Revoke</span>
+                <span>REST v3</span><span>Webhooks</span><span>Tokens</span>
               </div>
               <a class="twin-link" href="./docs/twins/github/">GitHub Twin Reference &rarr;</a>
             </article>
@@ -510,9 +513,9 @@
                 <code class="twin-addr">slack.simverse</code>
               </div>
               <h3>Slack Twin</h3>
-              <p>Channels, <code>chat.postMessage</code> / update / delete, history queries, user session revocation, and inspectable event subscriptions.</p>
+              <p>Channels, <code>chat.postMessage</code> / update / delete, history queries, user session controls, and inspectable event subscriptions.</p>
               <div class="twin-specs">
-                <span>Web API</span><span>Admin Revoke</span><span>Events</span>
+                <span>Web API</span><span>Channels</span><span>Events</span>
               </div>
               <a class="twin-link" href="./docs/twins/slack/">Slack Twin Reference &rarr;</a>
             </article>
@@ -535,10 +538,11 @@
         <div class="container">
           <div class="section-head">
             <span class="eyebrow">03 // Protocol &amp; OS Simulation Fidelity</span>
-            <h2>Built to satisfy real scanners, inventory tools &amp; playbooks&mdash;not canned mocks</h2>
+            <h2>Built to satisfy real production network &amp; IT tools&mdash;not canned mocks</h2>
             <p>
-              Superficial HTTP mocks fall apart the moment a vulnerability scanner negotiates NTLMv2 over SMB, checks an SSH pre-auth banner,
-              queries WMI over DCOM, or walks vendor SNMP MIBs. Simverse implements wire-level protocol behavior backed by one coherent, mutable state store per host.
+              Superficial HTTP stubs break the moment production network management, configuration automation, observability collectors,
+              or endpoint administration tools negotiate NTLMv2 over SMB, parse a vendor SSH banner, query WMI over DCOM, or walk enterprise SNMP MIBs.
+              Simverse implements wire-level protocol behavior backed by one coherent, mutable state store per host.
             </p>
           </div>
 
@@ -549,13 +553,13 @@
                 <span class="fidelity-badge net">NETWORK APPLIANCES</span>
                 <span class="mono fidelity-sub">SSH &middot; SNMP &middot; XML/REST/eAPI</span>
               </div>
-              <h3>Multi-Protocol Coherence &amp; Vendor Fingerprints</h3>
+              <h3>Multi-Protocol Coherence &amp; Vendor Identity</h3>
               <p class="fidelity-lead">
                 Every router, firewall, switch, and load balancer keeps one authoritative SQLite/Postgres record shared live across all management planes.
               </p>
               <ul class="fidelity-list">
                 <li><strong>Cross-protocol sync:</strong> Shutting down a Cisco port over SSH immediately flips SNMP <code>ifAdminStatus</code>; committing a PAN-OS XML rule appears live in SSH; disabling an F5 virtual server in TMSH reflects immediately in iControl REST.</li>
-                <li><strong>Scanner-grade identification:</strong> Family-accurate SSH identification strings and pre-auth <code>SSH_MSG_USERAUTH_BANNER</code> prompts (IOS, NX-OS, IOS XR, Viptela, WLC), official enterprise <code>sysObjectID</code> &amp; vendor MIBs, and optional vendor-branded self-signed appliance TLS certs.</li>
+                <li><strong>Authentic platform identity:</strong> Family-accurate SSH identification strings and pre-auth <code>SSH_MSG_USERAUTH_BANNER</code> prompts (IOS, NX-OS, IOS XR, Viptela, WLC), official enterprise <code>sysObjectID</code> &amp; vendor MIBs, and optional vendor-branded self-signed appliance TLS certs so NMS, Netmiko, Ansible, and discovery tools classify each appliance natively.</li>
                 <li><strong>Real CLI ergonomics:</strong> Interactive PTY <code>Tab</code> completion, immediate <code>?</code> syntax help, hierarchical config modes, and vendor-native pipes (<code>| include</code>, <code>| match</code>, <code>| display set</code>, <code>| grep</code>).</li>
               </ul>
             </article>
@@ -568,12 +572,12 @@
               </div>
               <h3>Wire-Accurate Windows Without a Single VM</h3>
               <p class="fidelity-lead">
-                Dedicated virtual IPs expose standard Windows ports (<code>:445</code>, <code>:135</code>, <code>:49152</code>, <code>:5985</code>, <code>:5986</code>, optional <code>:22</code>) verified against credentialed &amp; uncredentialed Nessus scans.
+                Dedicated virtual IPs expose standard Windows ports (<code>:445</code>, <code>:135</code>, <code>:49152</code>, <code>:5985</code>, <code>:5986</code>, optional <code>:22</code>) ready for real Windows management, inventory, PowerShell, and SMB clients.
               </p>
               <ul class="fidelity-list">
                 <li><strong>SMB2/3 &amp; 7 DCE/RPC named pipes:</strong> SMB <code>2.0.2</code>&ndash;<code>3.0.2</code> with NTLMv2 + AES-CMAC signing, <code>srvsvc</code>, <code>winreg</code>, <code>svcctl</code>, <code>wkssvc</code>, <code>lsarpc</code>, <code>samr</code>, and <code>epmapper</code>&mdash;including remote service creation &amp; output collection over <code>ADMIN$</code>/<code>C$</code>.</li>
                 <li><strong>WMI over DCOM (<code>PKT_PRIVACY</code>):</strong> Authenticated <code>ncacn_ip_tcp</code> RPC with RC4 sealing, MS-WMIO binary WQL evaluation across 25+ <code>Win32_*</code> classes, <code>StdRegProv</code>, and <code>Win32_Process.Create</code>.</li>
-                <li><strong>Unified VFS, Registry &amp; PE/JAR synthesis:</strong> Declarative <code>schema_version: v1</code> posture (OS build/UBR, KBs, Defender, UAC, password policy), on-demand PE/JAR binaries, and genuine <code>TCP RST</code> when OpenSSH or <code>Winmgmt</code> is stopped.</li>
+                <li><strong>Unified VFS, Registry &amp; PE/JAR synthesis:</strong> Declarative <code>schema_version: v1</code> configuration (OS build/UBR, KBs, services, shares, policy), on-demand PE/JAR artifacts, and genuine <code>TCP RST</code> when OpenSSH or <code>Winmgmt</code> is stopped.</li>
               </ul>
             </article>
 
@@ -590,7 +594,7 @@
               <ul class="fidelity-list">
                 <li><strong>Hardware &amp; cloud DMI presets:</strong> Switch seamlessly between <code>bare_metal</code>, <code>vmware</code>, <code>qemu</code>, <code>aws_ec2</code>, and <code>azure</code> with matching SMBIOS/DMI tables, CPU/RAM/swap, hypervisor flags, and UEFI/Secure Boot state.</li>
                 <li><strong>Live OS subsystems:</strong> Multi-NIC <code>ip addr</code>/<code>ip route</code> and <code>/etc/resolv.conf</code>, block disks &amp; mounts (<code>lsblk</code>, <code>df</code>, <code>mount</code>, <code>find -fstype</code>), and <code>systemctl start/stop</code> synced live with <code>ps</code> and <code>ss</code>/<code>netstat</code> sockets.</li>
-                <li><strong>Packages, posture &amp; POSIX shell:</strong> Realistic <code>dpkg</code>/<code>rpm</code> databases, <code>sshd_config</code>, <code>sysctl</code>, SELinux mode, kernel modules, password/<code>authorized_keys</code> auth, and interactive Bash pipes + tab completion.</li>
+                <li><strong>Packages, system config &amp; POSIX shell:</strong> Realistic <code>dpkg</code>/<code>rpm</code> databases, <code>sshd_config</code>, <code>sysctl</code>, SELinux mode, kernel modules, password/<code>authorized_keys</code> auth, and interactive Bash pipes + tab completion.</li>
               </ul>
             </article>
           </div>
@@ -606,7 +610,7 @@
             <p>
               Go beyond flat single-subnet labs. Declare segmented VLANs, edge &amp; data-center firewalls, core/HQ/WAN/branch routers,
               transparent L2 switches, and weighted backup links in YAML&mdash;then run real <code>traceroute</code>, <code>ping</code>, <code>ssh</code>,
-              and vulnerability scans straight from your workstation through Direct Local TUN (<code>-enable-tun</code>) or Embedded WireGuard (<code>-enable-wg</code>).
+              SNMP polls, and your production network tools straight from your workstation through Direct Local TUN (<code>-enable-tun</code>) or Embedded WireGuard (<code>-enable-wg</code>).
             </p>
           </div>
 
@@ -651,8 +655,8 @@
               <!-- Authentic Traceroute / Control Plane Output -->
               <div class="net-terminal">
                 <div class="net-term-head">
-                  <span class="mono">WORKSTATION (10.10.254.2) &mdash; LIVE TRAVERSAL OUTPUT</span>
-                  <span class="mono net-api-tag">examples/scenarios/enterprise-network.yaml</span>
+                  <span class="mono">WORKSTATION (10.10.254.2) &mdash; TRAVERSAL OUTPUT</span>
+                  <span class="mono net-api-tag">enterprise-network.yaml</span>
                 </div>
                 <pre class="term-pre net-pre" id="trace-output"></pre>
               </div>
@@ -780,7 +784,7 @@
             <span class="eyebrow">06 // Scenarios, Interfaces &amp; Control Plane</span>
             <h2>Declarative YAML scenarios. Clean Go plugin contracts.</h2>
             <p>
-              Seed multi-subnet routed topologies, Windows Nessus labs, or multi-service security incidents in one POST request, then query or assert against the exact traffic your tooling produced.
+              Seed multi-subnet routed topologies, heterogeneous network fleets, or multi-service integration workflows in one POST request, then inspect or assert against the exact traffic your tooling produced.
             </p>
           </div>
 
@@ -816,8 +820,8 @@
         <div class="container">
           <div class="section-head">
             <span class="eyebrow">07 // Deploy &amp; Onboard</span>
-            <h2>From zero to a routed multi-vendor cyber-range in four steps</h2>
-            <p>Launch the prebuilt container or native binary, attach Direct Local TUN or WireGuard for <code>10.10.0.0/16</code>, and start scanning or testing.</p>
+            <h2>From zero to a routed multi-vendor simulation lab in four steps</h2>
+            <p>Launch the prebuilt container or native binary, attach Direct Local TUN or WireGuard for <code>10.10.0.0/16</code>, and point your production tools straight at it.</p>
           </div>
 
           <div class="qs-box reticle-box">
@@ -887,7 +891,7 @@
             <a class="brand-tag" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.3" target="_blank" rel="noopener noreferrer" data-release-tag>v0.1.0-alpha.3</a>
           </div>
           <p class="footer-note">
-            Deterministic enterprise network, endpoint &amp; SaaS simulation engine &mdash; built for zero-blast-radius security &amp; automation testing.
+            Deterministic enterprise network, endpoint &amp; SaaS simulation engine &mdash; built for zero-blast-radius testing of production tools and automation.
           </p>
         </div>
 

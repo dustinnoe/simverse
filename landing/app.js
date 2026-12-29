@@ -149,7 +149,7 @@
   // 2. Interactive Cyber-Range Topology & Packet Simulator
   // ---------------------------------------------------------
   const NODES = {
-    soar:   { id: "soar",   title: "SOAR Client",   sub: "playbook / curl / ssh", x: 35,  y: 180, w: 138, h: 68, kind: "client", metric: "Playbook Ready" },
+    soar:   { id: "soar",   title: "Automation Client", sub: "ansible / curl / ssh", x: 35,  y: 180, w: 138, h: 68, kind: "client", metric: "Workflow Ready" },
     dns:    { id: "dns",    title: "Split-DNS + CA", sub: "*.simverse :53",       x: 225, y: 80,  w: 150, h: 68, kind: "core",   metric: "ECDSA P-256" },
     wg:     { id: "wg",     title: "TUN / WireGuard", sub: "10.10.0.0/16 L3/L2",  x: 225, y: 280, w: 150, h: 68, kind: "core",   metric: "gVisor netstack" },
     github: { id: "github", title: "GitHub Twin",    sub: "github.simverse",      x: 445, y: 36,  w: 158, h: 62, kind: "saas",   metric: "PAT: ACTIVE" },
@@ -918,10 +918,10 @@ curl http://127.0.0.1:9090/_admin/wg-client.conf -o simverse-wg.conf
 # Import simverse-wg.conf in WireGuard, then reach any device or subnet directly:
 traceroute 10.10.40.20
 ssh admin@10.10.1.10 "show version"`,
-    test: `# Load the 5-subnet routed enterprise network (or windows-nessus-lab.yaml / network-devices.yaml)
+    test: `# Load the 5-subnet routed enterprise network (or network-devices.yaml / windows-endpoints.yaml)
 curl -X POST http://127.0.0.1:9090/_admin/seed --data-binary @examples/scenarios/enterprise-network.yaml
 
-# Trace route via API, toggle latency off for high-speed scans, or reset cleanly
+# Trace route via API, toggle latency off for high-speed CI runs, or reset cleanly
 curl "http://127.0.0.1:9090/_admin/network/trace?dst=10.10.40.20"
 curl -X POST http://127.0.0.1:9090/_admin/network/latency -d '{"enabled":false}'
 curl -X POST http://127.0.0.1:9090/_admin/reset`
