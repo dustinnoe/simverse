@@ -37,7 +37,16 @@ curl --cacert simverse-ca.pem -X DELETE \
   https://github.simverse/repos/acme/payments-api/collaborators/svc-build-compromised
 ```
 
-## Scenario Seed Schema
+## Minimal Twin & Scenario Configuration
+
+The GitHub twin is auto-registered when `simversed` starts. To seed an empty instance or reload it dynamically via `/_admin/twins/saas`, omit all optional lists:
+
+```yaml
+saas:
+  github: {}
+```
+
+Supported seed keys under `saas.github`: `repos[]` (`owner`, `name`, `full_name`, `description`, `private`, `default_branch`, `collaborators[]`, `next_number`), `issues[]` (`repo`, `title`, `body`, `number`, `state`, `labels[]`, `assignee`, `comments[]`), `pull_requests[]` (`repo`, `title`, `body`, `head`, `base`, `number`, `state`, `merged`), `tokens[]` (`id`, `owner`, `token`, `scopes[]`, `revoked`), and `webhooks[]` (`repo`, `url`, `events[]`, `active`).
 
 ```yaml
 saas:

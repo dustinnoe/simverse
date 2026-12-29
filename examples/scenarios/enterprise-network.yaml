@@ -1,0 +1,390 @@
+# Simverse Enterprise Multi-Tier Routed Network Scenario
+#
+# Topology (all inside default SIMVERSE_DEVICE_CIDR 10.10.0.0/16):
+#   Host Workstation (10.10.254.2) -> fw-edge01 (10.10.254.1)
+#     |- Subnet 1: dmz         (10.10.10.0/24, VLAN 10) via sw-dmz01    -> f5-dmz01 (.10), web-dmz01 (.20)
+#     `- rtr-core01 (10.10.250.2)
+#        |- rtr-hq01 (10.10.250.6) -> Subnet 2: corp-lan (10.10.20.0/24, VLAN 20) via sw-corp01 -> ws-corp01 (.20)
+#        |- fw-dc01 (10.10.250.10) -> rtr-dc01 (10.10.250.14)
+#        |    |- Subnet 3: prod-app (10.10.30.0/24, VLAN 30) via sw-app01 -> app01 (.20)
+#        |    `- Subnet 4: prod-db  (10.10.40.0/24, VLAN 40) via sw-db01  -> db01 (.20)
+#        `- rtr-wan01 (10.10.250.18) -> rtr-branch01 (10.10.250.22)
+#             `- Subnet 5: branch-west (10.10.50.0/24, VLAN 50) via sw-branch01 -> ws-branch01 (.20)
+#   Backup WAN link (cost 100): rtr-hq01 <-> rtr-wan01 (10.10.250.24/30)
+#
+# Requires Direct Local TUN (-enable-tun) or Embedded WireGuard (-enable-wg) for multi-hop L3 routing
+# and traceroute. Toggle latency at runtime via POST /_admin/network/latency {"enabled": false}.
+
+name: enterprise-network
+description: 5-subnet routed enterprise network with edge and DC firewalls, core/HQ/DC/WAN/branch routers, a backup WAN failover link, and an L2 switch on every subnet.
+reset_first: true
+prune_devices: true
+
+network:
+  latency:
+    enabled: true
+    scale: 1.0
+    default_hop_ms: 0.5
+
+  ingress:
+    device: fw-edge01
+    interface: ethernet1/1
+    ip: 10.10.254.1/24
+    latency_ms: 0.5
+
+  routing:
+    mode: auto
+    enforce_firewalls: false
+
+  subnets:
+    - id: dmz
+      cidr: 10.10.10.0/24
+      vlan: 10
+      zone: dmz
+      gateway:
+        device: fw-edge01
+        interface: ethernet1/3
+        ip: 10.10.10.1
+      switch:
+        device: sw-dmz01
+        uplink_port: GigabitEthernet1/0/1
+        latency_ms: 0.3
+
+    - id: corp-lan
+      cidr: 10.10.20.0/24
+      vlan: 20
+      zone: corp
+      gateway:
+        device: rtr-hq01
+        interface: GigabitEthernet0/0/1
+        ip: 10.10.20.1
+      switch:
+        device: sw-corp01
+        uplink_port: GigabitEthernet1/0/1
+        latency_ms: 0.3
+
+    - id: prod-app
+      cidr: 10.10.30.0/24
+      vlan: 30
+      zone: prod-app
+      gateway:
+        device: rtr-dc01
+        interface: GigabitEthernet0/0/1
+        ip: 10.10.30.1
+      switch:
+        device: sw-app01
+        uplink_port: Ethernet1/1
+        latency_ms: 0.2
+
+    - id: prod-db
+      cidr: 10.10.40.0/24
+      vlan: 40
+      zone: prod-db
+      gateway:
+        device: rtr-dc01
+        interface: GigabitEthernet0/0/2
+        ip: 10.10.40.1
+      switch:
+        device: sw-db01
+        uplink_port: Ethernet1/1
+        latency_ms: 0.2
+
+    - id: branch-west
+      cidr: 10.10.50.0/24
+      vlan: 50
+      zone: branch
+      gateway:
+        device: rtr-branch01
+        interface: GigabitEthernet0/0/1
+        ip: 10.10.50.1
+      switch:
+        device: sw-branch01
+        uplink_port: port1
+        latency_ms: 0.5
+
+  links:
+    - id: edge-to-core
+      cidr: 10.10.250.0/30
+      a: { device: fw-edge01, interface: ethernet1/2, ip: 10.10.250.1 }
+      b: { device: rtr-core01, interface: GigabitEthernet0/0/0, ip: 10.10.250.2 }
+      latency_ms: 1.0
+      jitter_ms: 0.2
+      cost: 10
+
+    - id: core-to-hq
+      cidr: 10.10.250.4/30
+      a: { device: rtr-core01, interface: GigabitEthernet0/0/1, ip: 10.10.250.5 }
+      b: { device: rtr-hq01, interface: GigabitEthernet0/0/0, ip: 10.10.250.6 }
+      latency_ms: 1.0
+      cost: 10
+
+    - id: core-to-dcfw
+      cidr: 10.10.250.8/30
+      a: { device: rtr-core01, interface: GigabitEthernet0/0/2, ip: 10.10.250.9 }
+      b: { device: fw-dc01, interface: port1, ip: 10.10.250.10 }
+      latency_ms: 1.0
+      cost: 10
+
+    - id: dcfw-to-dcrtr
+      cidr: 10.10.250.12/30
+      a: { device: fw-dc01, interface: port2, ip: 10.10.250.13 }
+      b: { device: rtr-dc01, interface: GigabitEthernet0/0/0, ip: 10.10.250.14 }
+      latency_ms: 1.0
+      cost: 10
+
+    - id: core-to-wan
+      cidr: 10.10.250.16/30
+      a: { device: rtr-core01, interface: GigabitEthernet0/0/3, ip: 10.10.250.17 }
+      b: { device: rtr-wan01, interface: GigabitEthernet0/0/0/0, ip: 10.10.250.18 }
+      latency_ms: 6.0
+      jitter_ms: 1.0
+      cost: 20
+
+    - id: wan-to-branch
+      cidr: 10.10.250.20/30
+      a: { device: rtr-wan01, interface: TenGigE0/0/0/1, ip: 10.10.250.21 }
+      b: { device: rtr-branch01, interface: GigabitEthernet0/0/0, ip: 10.10.250.22 }
+      latency_ms: 22.0
+      jitter_ms: 3.0
+      loss_pct: 0.0
+      cost: 20
+
+    - id: hq-to-wan-backup
+      cidr: 10.10.250.24/30
+      a: { device: rtr-hq01, interface: GigabitEthernet0/0/2, ip: 10.10.250.25 }
+      b: { device: rtr-wan01, interface: TenGigE0/0/0/2, ip: 10.10.250.26 }
+      latency_ms: 15.0
+      jitter_ms: 2.0
+      cost: 100
+
+  routes:
+    - device: rtr-branch01
+      prefix: 0.0.0.0/0
+      next_hop: 10.10.250.21
+
+devices:
+  # ===========================================================================
+  # Firewalls
+  # ===========================================================================
+  - id: fw-edge01
+    vendor: paloalto
+    role: firewall
+    ip: 10.10.254.1
+    hostname: fw-edge01.net.simverse
+    config:
+      profile: pa-3420
+      version: "11.1.2-h3"
+      username: admin
+      password: simverse
+      snmp:
+        community: public
+
+  - id: fw-dc01
+    vendor: fortinet
+    role: firewall
+    ip: 10.10.250.10
+    hostname: fw-dc01.net.simverse
+    config:
+      profile: fg-600f
+      username: admin
+      password: simverse
+      community: public
+
+  # ===========================================================================
+  # Routers
+  # ===========================================================================
+  - id: rtr-core01
+    vendor: cisco_ios
+    role: router
+    ip: 10.10.250.2
+    hostname: rtr-core01.net.simverse
+    config:
+      profile: c8300-1n1s-4t2x
+      username: admin
+      password: simverse
+      community: public
+
+  - id: rtr-hq01
+    vendor: cisco_ios
+    role: router
+    ip: 10.10.250.6
+    hostname: rtr-hq01.net.simverse
+    config:
+      profile: isr4331
+      username: admin
+      password: simverse
+      community: public
+
+  - id: rtr-dc01
+    vendor: cisco_ios
+    role: router
+    ip: 10.10.250.14
+    hostname: rtr-dc01.net.simverse
+    config:
+      profile: c8300-1n1s-4t2x
+      username: admin
+      password: simverse
+      community: public
+
+  - id: rtr-wan01
+    vendor: cisco_ios
+    role: router
+    ip: 10.10.250.18
+    hostname: rtr-wan01.isp.simverse
+    config:
+      profile: asr9006
+      username: admin
+      password: simverse
+      community: public
+
+  - id: rtr-branch01
+    vendor: cisco_ios
+    role: router
+    ip: 10.10.250.22
+    hostname: rtr-branch01.net.simverse
+    config:
+      profile: isr4331
+      username: admin
+      password: simverse
+      community: public
+
+  # ===========================================================================
+  # Switches (1 L2 switch per subnet)
+  # ===========================================================================
+  - id: sw-dmz01
+    vendor: cisco_ios
+    role: switch_l2
+    subnet: dmz
+    ip: 10.10.10.2
+    hostname: sw-dmz01.dmz.simverse
+    config:
+      profile: c9300-24p
+      username: admin
+      password: simverse
+      community: public
+
+  - id: sw-corp01
+    vendor: cisco_ios
+    role: switch_l2
+    subnet: corp-lan
+    ip: 10.10.20.2
+    hostname: sw-corp01.corp.simverse
+    config:
+      profile: c9300-24p
+      username: admin
+      password: simverse
+      community: public
+
+  - id: sw-app01
+    vendor: cisco_ios
+    role: switch_l2
+    subnet: prod-app
+    ip: 10.10.30.2
+    hostname: sw-app01.prod.simverse
+    config:
+      profile: n9k-c93180yc-fx
+      username: admin
+      password: simverse
+      community: public
+
+  - id: sw-db01
+    vendor: cisco_ios
+    role: switch_l2
+    subnet: prod-db
+    ip: 10.10.40.2
+    hostname: sw-db01.prod.simverse
+    config:
+      profile: n9k-c93180yc-fx
+      username: admin
+      password: simverse
+      community: public
+
+  - id: sw-branch01
+    vendor: fortinet
+    role: switch_l2
+    subnet: branch-west
+    ip: 10.10.50.2
+    hostname: sw-branch01.branch.simverse
+    config:
+      profile: fsw-1048e
+      username: admin
+      password: simverse
+      community: public
+
+  # ===========================================================================
+  # Endpoints (attached to their subnet's switch)
+  # ===========================================================================
+  - id: f5-dmz01
+    vendor: f5_bigip
+    subnet: dmz
+    switch_port: GigabitEthernet1/0/2
+    ip: 10.10.10.10
+    hostname: f5-dmz01.dmz.simverse
+    config:
+      profile: bigip-i4800
+      username: admin
+      password: simverse
+      community: public
+
+  - id: web-dmz01
+    vendor: linux
+    subnet: dmz
+    switch_port: GigabitEthernet1/0/3
+    ip: 10.10.10.20
+    hostname: web-dmz01.dmz.simverse
+    config:
+      os_profile: ubuntu_24_04
+      users:
+        - username: root
+          password: simverse
+          groups: [root]
+
+  - id: ws-corp01
+    vendor: windows
+    subnet: corp-lan
+    switch_port: GigabitEthernet1/0/10
+    ip: 10.10.20.20
+    hostname: ws-corp01.corp.simverse
+    config:
+      os_profile: windows_11_23h2
+      computer_name: WS-CORP01
+      domain: CORP
+      dns_domain: corp.simverse
+
+  - id: app01
+    vendor: linux
+    subnet: prod-app
+    switch_port: Ethernet1/10
+    ip: 10.10.30.20
+    hostname: app01.prod.simverse
+    config:
+      os_profile: ubuntu_24_04
+      users:
+        - username: root
+          password: simverse
+          groups: [root]
+
+  - id: db01
+    vendor: linux
+    subnet: prod-db
+    switch_port: Ethernet1/10
+    ip: 10.10.40.20
+    hostname: db01.prod.simverse
+    config:
+      os_profile: rhel_9
+      users:
+        - username: root
+          password: simverse
+          groups: [root]
+
+  - id: ws-branch01
+    vendor: windows
+    subnet: branch-west
+    switch_port: port5
+    ip: 10.10.50.20
+    hostname: ws-branch01.branch.simverse
+    config:
+      os_profile: windows_11_23h2
+      computer_name: WS-BRANCH01
+      domain: CORP
+      dns_domain: branch.simverse

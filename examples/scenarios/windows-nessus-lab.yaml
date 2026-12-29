@@ -1,0 +1,380 @@
+name: windows-nessus-lab
+description: Multi-host Windows Nessus credentialed & uncredentialed scan lab using Windows Schema v1 (Windows 10 workstation with realistic findings, hardened Windows 11 VMware endpoint, and AWS EC2 Windows Server 2022 app host). Reachable over dedicated 10.10.0.0/16 IPs via Tier 1 local TUN or Tier 2 WireGuard.
+reset_first: true
+
+devices:
+  - id: win10-wks
+    vendor: windows
+    ip: 10.10.0.10
+    hostname: win10-wks.corp.simverse
+    config:
+      schema_version: v1
+      os_profile: windows_10_22h2
+      computer_name: WIN10-WKS
+      domain: CORP
+      dns_domain: corp.simverse
+      ubr: 3636
+      hardware:
+        preset: bare_metal
+        manufacturer: Dell Inc.
+        model: OptiPlex 7090
+        cpus: 4
+        cores: 4
+        memory_mb: 16384
+        secure_boot: true
+      clock:
+        timezone: America/Chicago
+        uptime: 18d4h
+      network:
+        interfaces:
+          - name: Ethernet0
+            description: Intel(R) Ethernet Connection (14) I219-LM
+            driver_version: 12.19.2.45
+            manufacturer: Intel Corporation
+            addresses: [10.10.0.10/16]
+            mtu: 1500
+        dns:
+          nameservers: [10.10.0.53, 1.1.1.1]
+          search: [corp.simverse]
+      storage:
+        volumes:
+          - drive_letter: "C:"
+            label: Windows
+            filesystem: NTFS
+            size_gb: 256
+            free_gb: 142
+      security:
+        uac: true
+        lm_compatibility: 3
+        reboot_required: true
+        pending_file_renames:
+          - '\??\C:\Windows\Temp\wu-update.tmp'
+          - ''
+        dotnet_version: "4.8.04084"
+        dotnet_release: 528040
+        defender:
+          enabled: true
+          realtime_protection: true
+          av_signature_version: "1.403.1120.0"
+          engine_version: "1.1.23110.2"
+        firewall:
+          enabled: true
+        startup_items:
+          - name: SecurityHealth
+            command: '%windir%\system32\SecurityHealthSystray.exe'
+          - name: CorpUpdater
+            command: 'C:\Program Files\CorpTools\updater.exe --tray'
+      smb:
+        enabled: true
+        signing_required: false
+        smbv1_enabled: false
+        auto_share_wks: true
+        uac_remote_filter: false
+        shares:
+          - name: Shared
+            path: C:\Shares\Shared
+            comment: Department File Share
+            read_only: false
+            allow_guest: false
+      wmi:
+        enabled: true
+      winrm:
+        enabled: true
+        enable_http: true
+        enable_https: true
+        allow_basic: true
+      ssh:
+        installed: true
+        running: true
+        banner: "SSH-2.0-OpenSSH_for_Windows_8.1"
+        default_shell: cmd
+        allow_passwords: true
+      password_policy:
+        min_length: 8
+        max_age_days: 90
+        min_age_days: 1
+        lockout_threshold: 5
+        lockout_duration_minutes: 30
+        lockout_observation_minutes: 30
+        history_length: 5
+        complexity_required: true
+      users:
+        - username: Administrator
+          password: Password123!
+          full_name: Built-in Administrator
+          comment: Built-in account for administering the computer/domain
+          enabled: true
+          groups: [Administrators, Remote Management Users]
+        - username: jsmith
+          password: UserPass123!
+          full_name: Jordan Smith
+          comment: Engineering Workstation User
+          enabled: true
+          groups: [Users]
+        - username: Guest
+          password: ""
+          enabled: false
+          groups: [Guests]
+      services:
+        - name: CorpAgent
+          display_name: Corp Telemetry Agent
+          image_path: 'C:\Program Files\Corp Tools\Agent\corpagent.exe --service'
+          start_type: automatic
+          state: running
+          account: LocalSystem
+          pid: 2810
+      hotfixes:
+        - kb: KB5031356
+          description: Security Update
+          installed_by: NT AUTHORITY\SYSTEM
+          installed_on: "10/10/2023"
+        - kb: KB5029244
+          description: Update
+          installed_by: NT AUTHORITY\SYSTEM
+          installed_on: "08/08/2023"
+      software:
+        - name: Google Chrome
+          version: 118.0.5993.70
+          publisher: Google LLC
+          install_dir: C:\Program Files\Google\Chrome\Application
+          pe_binary: chrome.exe
+        - name: 7-Zip 22.01 (x64)
+          version: "22.01"
+          publisher: Igor Pavlov
+          install_dir: C:\Program Files\7-Zip
+          pe_binary: 7z.exe
+          file_version: "22.1.0.0"
+      listening_ports:
+        - proto: tcp
+          addr: 0.0.0.0
+          port: 3389
+          pid: 1024
+      files:
+        - path: C:\Shares\Shared\readme.txt
+          content: "Simverse Windows 10 Nessus scan lab share."
+
+  - id: win11-corp
+    vendor: windows
+    ip: 10.10.0.11
+    hostname: win11-corp.corp.simverse
+    config:
+      schema_version: v1
+      os_profile: windows_11_24h2
+      computer_name: WIN11-CORP
+      domain: CORP
+      dns_domain: corp.simverse
+      hardware:
+        preset: vmware
+        cpus: 8
+        cores: 8
+        memory_mb: 32768
+        secure_boot: true
+      clock:
+        timezone: UTC
+        uptime: 7d12h
+      network:
+        interfaces:
+          - name: Ethernet0
+            description: vmxnet3 Ethernet Adapter
+            driver_version: 1.9.10.0
+            manufacturer: VMware, Inc.
+            addresses: [10.10.0.11/16]
+            mtu: 1500
+        dns:
+          nameservers: [10.10.0.53]
+          search: [corp.simverse]
+      security:
+        uac: true
+        lm_compatibility: 5
+        reboot_required: false
+        defender:
+          enabled: true
+          realtime_protection: true
+          av_signature_version: "1.419.512.0"
+          engine_version: "1.1.24080.9"
+          last_updated: "2024-10-15T08:00:00Z"
+        firewall:
+          enabled: true
+      smb:
+        enabled: true
+        signing_required: true
+        smbv1_enabled: false
+        auto_share_wks: true
+        uac_remote_filter: false
+      wmi:
+        enabled: true
+      winrm:
+        enabled: true
+        enable_http: false
+        enable_https: true
+        allow_basic: true
+      ssh:
+        installed: false
+        running: false
+      password_policy:
+        min_length: 14
+        max_age_days: 60
+        min_age_days: 1
+        lockout_threshold: 5
+        lockout_duration_minutes: 30
+        lockout_observation_minutes: 30
+        history_length: 12
+        complexity_required: true
+      users:
+        - username: Administrator
+          password: HardenedPassword123!
+          full_name: Built-in Administrator
+          enabled: true
+          groups: [Administrators, Remote Management Users]
+        - username: Guest
+          password: ""
+          enabled: false
+          groups: [Guests]
+      hotfixes:
+        - kb: KB5044284
+          description: Security Update
+          installed_by: NT AUTHORITY\SYSTEM
+          installed_on: "10/08/2024"
+      software:
+        - name: Microsoft Edge
+          version: 129.0.2792.89
+          publisher: Microsoft Corporation
+          install_dir: C:\Program Files (x86)\Microsoft\Edge\Application
+          arch: x86
+          pe_binary: msedge.exe
+
+  - id: win2022-app
+    vendor: windows
+    ip: 10.10.0.12
+    hostname: win2022-app.corp.simverse
+    config:
+      schema_version: v1
+      os_profile: windows_server_2022
+      computer_name: WIN2022-APP
+      domain: CORP
+      dns_domain: corp.simverse
+      hardware:
+        preset: aws_ec2
+        cpus: 8
+        cores: 4
+        memory_mb: 32768
+        secure_boot: false
+      clock:
+        timezone: UTC
+        uptime: 42d9h
+      network:
+        interfaces:
+          - name: Ethernet0
+            description: AWS PV Network Device #0
+            driver_version: 8.4.3.0
+            manufacturer: Amazon Web Services
+            addresses: [10.10.0.12/16]
+            mtu: 9001
+          - name: Ethernet1
+            description: AWS PV Network Device #1
+            driver_version: 8.4.3.0
+            manufacturer: Amazon Web Services
+            addresses: [10.10.100.12/24]
+            mtu: 1500
+        dns:
+          nameservers: [10.10.0.2, 10.10.0.53]
+          search: [corp.simverse, us-east-1.compute.internal]
+      storage:
+        volumes:
+          - drive_letter: "C:"
+            label: System
+            filesystem: NTFS
+            size_gb: 120
+            free_gb: 68
+          - drive_letter: "D:"
+            label: AppData
+            filesystem: NTFS
+            size_gb: 500
+            free_gb: 312
+      security:
+        uac: true
+        lm_compatibility: 5
+        reboot_required: false
+        defender:
+          enabled: true
+          realtime_protection: true
+        firewall:
+          enabled: true
+      smb:
+        enabled: true
+        signing_required: true
+        smbv1_enabled: false
+        auto_share_wks: true
+        uac_remote_filter: false
+      wmi:
+        enabled: true
+      winrm:
+        enabled: true
+        enable_http: true
+        enable_https: true
+        allow_basic: true
+      ssh:
+        installed: true
+        running: true
+        banner: "SSH-2.0-OpenSSH_for_Windows_9.2"
+        default_shell: powershell
+        allow_passwords: true
+      users:
+        - username: Administrator
+          password: ServerPassword123!
+          full_name: Server Administrator
+          enabled: true
+          groups: [Administrators, Remote Management Users]
+        - username: svc_app
+          password: AppServicePass123!
+          full_name: Application Service Account
+          comment: Runs internal Java web service
+          enabled: true
+          groups: [Users]
+        - username: Guest
+          password: ""
+          enabled: false
+          groups: [Guests]
+      hotfixes:
+        - kb: KB5040437
+          description: Security Update
+          installed_by: NT AUTHORITY\SYSTEM
+          installed_on: "07/09/2024"
+      software:
+        - name: Apache Log4j Core
+          version: "2.14.1"
+          publisher: Apache Software Foundation
+          install_dir: D:\Apps\BillingService\lib
+          jar_path: D:\Apps\BillingService\lib\log4j-core-2.14.1.jar
+          maven_group_id: org.apache.logging.log4j
+          maven_artifact_id: log4j-core
+          include_jndi_lookup: true
+        - name: OpenJDK 17
+          version: "17.0.8"
+          publisher: Eclipse Adoptium
+          install_dir: C:\Program Files\Eclipse Adoptium\jdk-17.0.8
+          pe_binary: java.exe
+          cli_responses:
+            "-version": 'openjdk version "17.0.8" 2023-07-18'
+      scheduled_tasks:
+        - task_name: NightlyBillingSync
+          task_path: \Corp
+          state: Ready
+          author: CORP\Administrator
+          run_as: CORP\svc_app
+          execute: D:\Apps\BillingService\sync.bat
+      processes:
+        - pid: 4120
+          name: java.exe
+          session: Services
+          mem_kb: 524288
+          user: CORP\svc_app
+      listening_ports:
+        - proto: tcp
+          addr: 0.0.0.0
+          port: 8443
+          pid: 4120
+        - proto: tcp
+          addr: 127.0.0.1
+          port: 1433
+          pid: 4120

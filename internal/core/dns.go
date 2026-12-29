@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,13 +14,15 @@ import (
 	"github.com/miekg/dns"
 )
 
-// DNSServer provides embedded Split-DNS for *.simverse and virtual device A records.
+// DNSServer provides embedded Split-DNS for *.simverse, virtual device A records,
+// and reverse PTR records for traceroute hop resolution.
 type DNSServer struct {
 	addr      string
 	tld       string
 	ingressIP net.IP
 	upstream  string
 	registry  *Registry
+	topology  *TopologyEngine
 	logger    *slog.Logger
 
 	mu         sync.Mutex
@@ -149,6 +153,36 @@ func (d *DNSServer) ResolveHost(qname string) (net.IP, bool) {
 	return nil, false
 }
 
+// SetTopology wires the active TopologyEngine so reverse PTR lookups resolve
+// transit router and gateway interface IPs during traceroute.
+func (d *DNSServer) SetTopology(t *TopologyEngine) {
+	d.mu.Lock()
+	d.topology = t
+	d.mu.Unlock()
+}
+
+// ResolvePTR resolves an IPv4 in-addr.arpa query to a device or router FQDN.
+func (d *DNSServer) ResolvePTR(qname string) (string, bool) {
+	ip, ok := parseInAddrArpa(qname)
+	if !ok {
+		return "", false
+	}
+	d.mu.Lock()
+	topo := d.topology
+	d.mu.Unlock()
+	if topo != nil {
+		if host, found := topo.LookupHostnameByIP(ip); found && host != "" {
+			return ensureFQDN(host), true
+		}
+	}
+	if d.registry != nil {
+		if dev, found := d.registry.LookupDeviceByIP(ip); found && dev.Hostname() != "" {
+			return ensureFQDN(dev.Hostname()), true
+		}
+	}
+	return "", false
+}
+
 func (d *DNSServer) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
 	resp := new(dns.Msg)
 	resp.SetReply(r)
@@ -161,6 +195,24 @@ func (d *DNSServer) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
 
 	q := r.Question[0]
 	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(q.Name), "."))
+
+	// Handle reverse DNS (PTR) queries for virtual device and router interface IPs.
+	if (q.Qtype == dns.TypePTR || q.Qtype == dns.TypeANY) && strings.HasSuffix(host, ".in-addr.arpa") {
+		if ptr, found := d.ResolvePTR(q.Name); found {
+			resp.Answer = append(resp.Answer, &dns.PTR{
+				Hdr: dns.RR_Header{
+					Name:   q.Name,
+					Rrtype: dns.TypePTR,
+					Class:  dns.ClassINET,
+					Ttl:    5,
+				},
+				Ptr: ptr,
+			})
+			_ = w.WriteMsg(resp)
+			return
+		}
+	}
+
 	if !d.isInTLD(host) {
 		if d.upstream != "" {
 			c := &dns.Client{Timeout: 2 * time.Second}
@@ -199,4 +251,36 @@ func (d *DNSServer) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
 	}
 
 	_ = w.WriteMsg(resp)
+}
+
+func parseInAddrArpa(qname string) (netip.Addr, bool) {
+	name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(qname), "."))
+	const suffix = ".in-addr.arpa"
+	if !strings.HasSuffix(name, suffix) {
+		return netip.Addr{}, false
+	}
+	parts := strings.Split(strings.TrimSuffix(name, suffix), ".")
+	if len(parts) != 4 {
+		return netip.Addr{}, false
+	}
+	var octets [4]byte
+	for i := 0; i < 4; i++ {
+		v, err := strconv.Atoi(parts[3-i])
+		if err != nil || v < 0 || v > 255 {
+			return netip.Addr{}, false
+		}
+		octets[i] = byte(v)
+	}
+	return netip.AddrFrom4(octets), true
+}
+
+func ensureFQDN(host string) string {
+	h := strings.TrimSpace(host)
+	if h == "" {
+		return ""
+	}
+	if !strings.HasSuffix(h, ".") {
+		return h + "."
+	}
+	return h
 }

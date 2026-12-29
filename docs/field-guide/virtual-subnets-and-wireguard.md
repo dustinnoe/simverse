@@ -77,6 +77,14 @@ curl http://127.0.0.1:9090/_admin/wg-client.conf -o simverse-wg.conf
 
 The profile sets `AllowedIPs = 10.10.0.0/16`, meaning WireGuard routes *only* traffic destined for Simverse's virtual device subnet through the tunnel—never capturing your regular internet or corporate traffic.
 
+### Direct Local TUN Mode (`-enable-tun`, No WireGuard Client Needed)
+
+When running `simversed` directly on your local workstation (Windows, macOS, or Linux) with Administrator / `sudo` privileges, you can skip the external WireGuard client entirely by enabling **direct local TUN mode** (`-enable-tun` / `SIMVERSE_ENABLE_TUN=true`):
+
+- **Windows:** `TUNServer` (`internal/core/tun_windows.go`) locates or auto-downloads the official SHA-256-verified `wintun.dll` into `SIMVERSE_DATA_DIR`, creates a `simverse` Wintun adapter, configures `10.10.254.2/16` (`store=active`, metric `1`), and pumps IP packets straight into the shared gVisor netstack.
+- **Linux / macOS:** Creates a local `/dev/net/tun` or `utun` interface and installs the `SIMVERSE_DEVICE_CIDR` route directly.
+- When `simversed` exits, the virtual adapter and route are torn down automatically.
+
 ## Key Takeaways
 
 - L4 device protocols (SSH, SNMP) lack hostname headers, so Simverse assigns each `DeviceTwin` a dedicated IP inside `10.10.0.0/16`.

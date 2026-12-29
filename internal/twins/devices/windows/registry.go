@@ -152,16 +152,25 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 	setVal(cv, "CurrentBuild", RegSZ, strconv.Itoa(int(s.OS.BuildNumber)))
 	setVal(cv, "CurrentBuildNumber", RegSZ, strconv.Itoa(int(s.OS.BuildNumber)))
 	setVal(cv, "UBR", RegDWORD, s.OS.UBR)
+	instType := s.OS.InstallationType
+	if instType == "" {
+		instType = installationType(s.OS.ProductType)
+	}
+	buildLab := s.OS.BuildLabEx
+	if buildLab == "" {
+		buildLab = fmt.Sprintf("%d.1.amd64fre.vb_release.191206-1406", s.OS.BuildNumber)
+	}
 	setVal(cv, "CurrentType", RegSZ, "Multiprocessor Free")
-	setVal(cv, "InstallationType", RegSZ, installationType(s.OS.ProductType))
+	setVal(cv, "InstallationType", RegSZ, instType)
 	setVal(cv, "SystemRoot", RegSZ, `C:\Windows`)
 	setVal(cv, "PathName", RegSZ, `C:\Windows`)
 	setVal(cv, "RegisteredOwner", RegSZ, s.RegisteredOwner)
 	setVal(cv, "RegisteredOrganization", RegSZ, s.Domain)
 	setVal(cv, "CSDVersion", RegSZ, s.OS.CSDVersion)
-	setVal(cv, "BuildLabEx", RegSZ, fmt.Sprintf("%d.1.amd64fre.vb_release.191206-1406", s.OS.BuildNumber))
+	setVal(cv, "BuildLabEx", RegSZ, buildLab)
 
-	// 1b. Standard Windows directories, CPU, and Update keys used during software/patch inventory
+	// 1b. Standard Windows directories, Hardware/BIOS/CPU, SecureBoot, .NET, and Defender keys
+	hw := s.effectiveHardware()
 	winCV := `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion`
 	setVal(winCV, "ProgramFilesDir", RegSZ, `C:\Program Files`)
 	setVal(winCV, "ProgramFilesDir (x86)", RegSZ, `C:\Program Files (x86)`)
@@ -170,37 +179,102 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 	profileList := `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`
 	setVal(profileList, "ProgramData", RegSZ, `C:\ProgramData`)
 	setVal(profileList, "ProfilesDirectory", RegExpandSZ, `C:\Users`)
-	setVal(`HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`, "ProcessorNameString", RegSZ, "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz")
+
+	hwSys := `HKLM\HARDWARE\DESCRIPTION\System`
+	setVal(hwSys, "Systembios_version", RegSZ, hw.BIOSVendor+" - "+hw.BIOSVersion)
+	setVal(hwSys, "SystemBiosVersion", RegMultiSZ, []string{hw.BIOSVendor + " - " + hw.BIOSVersion})
+	setVal(hwSys, "Systembios_date", RegSZ, hw.BIOSDate)
+	setVal(hwSys, "SystemBiosDate", RegSZ, hw.BIOSDate)
+	hwBIOS := `HKLM\HARDWARE\DESCRIPTION\System\BIOS`
+	setVal(hwBIOS, "BIOSVendor", RegSZ, hw.BIOSVendor)
+	setVal(hwBIOS, "BIOSVersion", RegSZ, hw.BIOSVersion)
+	setVal(hwBIOS, "BIOSReleaseDate", RegSZ, hw.BIOSDate)
+	setVal(hwBIOS, "SystemManufacturer", RegSZ, hw.Manufacturer)
+	setVal(hwBIOS, "SystemProductName", RegSZ, hw.Model)
+	setVal(hwBIOS, "BaseBoardManufacturer", RegSZ, hw.BoardVendor)
+	setVal(hwBIOS, "BaseBoardProduct", RegSZ, hw.BoardProduct)
+
+	cpuVendor := "GenuineIntel"
+	if strings.Contains(strings.ToLower(hw.CPUModel), "amd") {
+		cpuVendor = "AuthenticAMD"
+	}
+	setVal(`HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`, "ProcessorNameString", RegSZ, hw.CPUModel)
+	setVal(`HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`, "VendorIdentifier", RegSZ, cpuVendor)
+	setVal(`HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State`, "UEFISecureBootEnabled", RegDWORD, boolDWORD(s.effectiveSecureBoot()))
 	ensureKey(`HKLM\SOFTWARE\Microsoft\Updates`)
 
 	// .NET Framework 4.8 baseline keys & Windows Defender signature metadata
+	dotnetRoot := `C:\Windows\Microsoft.NET\Framework64\`
+	if strings.EqualFold(s.OS.Architecture, "x86") {
+		dotnetRoot = `C:\Windows\Microsoft.NET\Framework\`
+	}
+	setVal(`HKLM\SOFTWARE\Microsoft\.NETFramework`, "InstallRoot", RegSZ, dotnetRoot)
 	dotnetFull := `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full`
-	setVal(dotnetFull, "Install", RegDWORD, uint32(1))
-	setVal(dotnetFull, "Release", RegDWORD, uint32(528040))
-	setVal(dotnetFull, "Version", RegSZ, "4.8.04084")
+	dotnetClient := `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Client`
+	dotnetRel := s.Security.DotNetRelease
+	if dotnetRel == 0 {
+		dotnetRel = 528040
+	}
+	dotnetVer := s.Security.DotNetVersion
+	if dotnetVer == "" {
+		dotnetVer = "4.8.04084"
+	}
+	dotnetPath := dotnetRoot + `v4.0.30319\`
+	for _, k := range []string{dotnetFull, dotnetClient} {
+		setVal(k, "Install", RegDWORD, uint32(1))
+		setVal(k, "Release", RegDWORD, dotnetRel)
+		setVal(k, "Version", RegSZ, dotnetVer)
+		setVal(k, "InstallPath", RegSZ, dotnetPath)
+	}
 
+	def := s.effectiveDefender()
+	defEnabled := def.Enabled != nil && *def.Enabled
+	defRTP := def.RealTimeProtection != nil && *def.RealTimeProtection
+	defRoot := `HKLM\SOFTWARE\Microsoft\Windows Defender`
+	setVal(defRoot, "InstallLocation", RegSZ, `C:\Program Files\Windows Defender\`)
+	setVal(defRoot, "DisableAntiSpyware", RegDWORD, boolDWORD(!defEnabled))
+	setVal(defRoot, "DisableAntiVirus", RegDWORD, boolDWORD(!defEnabled))
+	setVal(defRoot, "ProductStatus", RegDWORD, uint32(524288))
+	setVal(defRoot+`\Real-Time Protection`, "DisableRealtimeMonitoring", RegDWORD, boolDWORD(!defRTP))
 	defSig := `HKLM\SOFTWARE\Microsoft\Windows Defender\Signature Updates`
-	setVal(defSig, "AVSignatureVersion", RegSZ, "1.403.1120.0")
-	setVal(defSig, "AVSignatureApplied", RegSZ, "1.403.1120.0")
-	setVal(defSig, "EngineVersion", RegSZ, "1.1.23110.2")
-	// 8-byte Windows FILETIME for 2024-01-15T12:00:00Z
+	setVal(defSig, "AVSignatureVersion", RegSZ, def.AVSignatureVersion)
+	setVal(defSig, "AVSignatureApplied", RegSZ, def.AVSignatureVersion)
+	setVal(defSig, "EngineVersion", RegSZ, def.EngineVersion)
+	setVal(defSig, "SignatureLocation", RegSZ, `C:\ProgramData\Microsoft\Windows Defender\Definition Updates\Default`)
 	var ftBuf [8]byte
-	binary.LittleEndian.PutUint64(ftBuf[:], uint64((time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC).Unix()+11644473600)*10000000))
+	sigTime := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
+	if def.LastUpdated != "" {
+		if parsed, err := time.Parse(time.RFC3339, def.LastUpdated); err == nil {
+			sigTime = parsed
+		}
+	}
+	binary.LittleEndian.PutUint64(ftBuf[:], uint64((sigTime.Unix()+11644473600)*10000000))
 	setVal(defSig, "SignaturesLastUpdated", RegBinary, ftBuf[:])
 
-	// 1c. HKEY_USERS baseline keys (NetworkService environment/console + per-user Uninstall hive)
+	// Windows PowerShell engine version keys
+	setVal(`HKLM\SOFTWARE\Microsoft\PowerShell\1`, "Install", RegDWORD, uint32(1))
+	setVal(`HKLM\SOFTWARE\Microsoft\PowerShell\1\PowerShellEngine`, "PowerShellVersion", RegSZ, "2.0")
+	setVal(`HKLM\SOFTWARE\Microsoft\PowerShell\3`, "Install", RegDWORD, uint32(1))
+	setVal(`HKLM\SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine`, "PowerShellVersion", RegSZ, fmt.Sprintf("5.1.%d.1", s.OS.BuildNumber))
+
+	// 1c. HKEY_USERS baseline keys (NetworkService environment/console + per-user Uninstall hive + logged-on Volatile Environment)
 	setVal(`HKU\S-1-5-20\Environment`, "TEMP", RegExpandSZ, `C:\Windows\ServiceProfiles\NetworkService\AppData\Local\Temp`)
 	setVal(`HKU\S-1-5-20\Console`, "WindowSize", RegDWORD, uint32(0x00190050))
 	setVal(`HKU\S-1-5-20\Software\Microsoft\Command Processor`, "Identity Login", RegSZ, "NetworkService")
 	if s.MachineSID != "" {
 		adminSID := s.MachineSID + "-500"
 		setVal(`HKU\`+adminSID+`\Console`, "WindowSize", RegDWORD, uint32(0x00190050))
+		setVal(`HKU\`+adminSID+`\Volatile Environment`, "USERDOMAIN", RegSZ, s.Domain)
+		setVal(`HKU\`+adminSID+`\Volatile Environment`, "USERNAME", RegSZ, "Administrator")
 		ensureKey(`HKU\` + adminSID + `\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`)
 	}
 	for _, u := range s.Users {
 		if u.RID != 0 && s.MachineSID != "" {
 			userSID := fmt.Sprintf("%s-%d", s.MachineSID, u.RID)
 			setVal(profileList+`\`+userSID, "ProfileImagePath", RegExpandSZ, `C:\Users\`+u.Username)
+			if sidBytes, _ := encodeBinarySID(userSID); len(sidBytes) > 0 {
+				setVal(profileList+`\`+userSID, "Sid", RegBinary, sidBytes)
+			}
 			ensureKey(`HKU\` + userSID + `\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`)
 		}
 	}
@@ -219,9 +293,69 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 	for k, v := range s.EnvVars {
 		setVal(envKey, k, RegSZ, v)
 	}
-	setVal(`HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters`, "Hostname", RegSZ, s.ComputerName)
-	setVal(`HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters`, "NV Hostname", RegSZ, s.ComputerName)
-	setVal(`HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters`, "Domain", RegSZ, s.DNSDomain)
+	tcpParams := `HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters`
+	setVal(tcpParams, "Hostname", RegSZ, s.ComputerName)
+	setVal(tcpParams, "NV Hostname", RegSZ, s.ComputerName)
+	setVal(tcpParams, "Domain", RegSZ, s.DNSDomain)
+	dnsCfg := s.effectiveDNS()
+	if len(dnsCfg.Nameservers) > 0 {
+		setVal(tcpParams, "NameServer", RegSZ, strings.Join(dnsCfg.Nameservers, " "))
+	}
+	if len(dnsCfg.Search) > 0 {
+		setVal(tcpParams, "SearchList", RegSZ, strings.Join(dnsCfg.Search, ","))
+	}
+
+	// 2b. Network Adapters, per-NIC Tcpip Interfaces, and MountedDevices (Nessus 103871, 58181, 63080)
+	ifaces := s.effectiveInterfaces(s.IP)
+	const netClassGUID = `{4D36E972-E325-11CE-BFC1-08002BE10318}`
+	for i, nic := range ifaces {
+		nicGUID := nic.GUID
+		if nicGUID == "" {
+			nicGUID = deterministicWinGUID(fmt.Sprintf("%s:nic-%d", s.ComputerName, i))
+		}
+		drvVer := nic.DriverVersion
+		if drvVer == "" {
+			drvVer = "12.19.1.37"
+		}
+		clsKey := fmt.Sprintf(`HKLM\SYSTEM\CurrentControlSet\Control\Class\%s\%04d`, netClassGUID, i)
+		setVal(clsKey, "Characteristics", RegDWORD, uint32(132)) // NCF_PHYSICAL | NCF_HAS_UI
+		setVal(clsKey, "DriverDesc", RegSZ, nic.Description)
+		setVal(clsKey, "DriverVersion", RegSZ, drvVer)
+		setVal(clsKey, "NetCfgInstanceId", RegSZ, nicGUID)
+		setVal(clsKey, "DeviceInstanceID", RegSZ, fmt.Sprintf(`PCI\VEN_8086&DEV_100E&SUBSYS_001E8086&REV_02\3&11583659&0&%02X`, 18+i))
+
+		var v4IPs, v4Masks []string
+		for _, rawAddr := range nic.Addresses {
+			if ipAddr, mask, isV6, ok := parseWinCIDR(rawAddr); ok && !isV6 {
+				v4IPs = append(v4IPs, ipAddr)
+				v4Masks = append(v4Masks, mask)
+			}
+		}
+		ifKey := tcpParams + `\Interfaces\` + nicGUID
+		if len(v4IPs) > 0 {
+			setVal(ifKey, "IPAddress", RegMultiSZ, v4IPs)
+			setVal(ifKey, "SubnetMask", RegMultiSZ, v4Masks)
+		}
+		if len(dnsCfg.Nameservers) > 0 {
+			setVal(ifKey, "NameServer", RegSZ, strings.Join(dnsCfg.Nameservers, ","))
+		}
+		setVal(ifKey, "EnableDHCP", RegDWORD, uint32(0))
+
+		connKey := fmt.Sprintf(`HKLM\SYSTEM\CurrentControlSet\Control\Network\%s\%s\Connection`, netClassGUID, nicGUID)
+		setVal(connKey, "Name", RegSZ, nic.Name)
+	}
+
+	vols := s.effectiveVolumes()
+	for i, v := range vols {
+		dl := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(v.DriveLetter), `\`))
+		if !strings.HasSuffix(dl, ":") {
+			dl += ":"
+		}
+		var sig [12]byte
+		binary.LittleEndian.PutUint32(sig[0:4], 0x53494D00+uint32(i+1))
+		binary.LittleEndian.PutUint64(sig[4:12], 0x0000000000100000*uint64(i+1))
+		setVal(`HKLM\SYSTEM\MountedDevices`, `\DosDevices\`+dl, RegBinary, sig[:])
+	}
 
 	// 3. SMB & UAC Security Policies
 	lanman := `HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters`
@@ -229,16 +363,43 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 	setVal(lanman, "RequireSecuritySignature", RegDWORD, boolDWORD(s.SMB.SigningRequired))
 	setVal(lanman, "SMB1", RegDWORD, boolDWORD(s.SMB.SMBv1Enabled))
 	setVal(lanman, "SMB2", RegDWORD, uint32(1))
+	setVal(lanman, "SMB3", RegDWORD, uint32(1))
 	setVal(lanman, "AutoShareWks", RegDWORD, boolDWORD(s.SMB.AutoShareWks))
 	setVal(lanman, "AutoShareServer", RegDWORD, boolDWORD(s.SMB.AutoShareWks))
+	if s.SMB.SMBv1Enabled {
+		setVal(`HKLM\SYSTEM\CurrentControlSet\Services\mrxsmb10`, "Start", RegDWORD, uint32(2))
+		setVal(`HKLM\SYSTEM\CurrentControlSet\Services\srv`, "Start", RegDWORD, uint32(2))
+	} else {
+		setVal(`HKLM\SYSTEM\CurrentControlSet\Services\mrxsmb10`, "Start", RegDWORD, uint32(4))
+	}
 
+	uacEnabled := true
+	if s.Security.UAC != nil {
+		uacEnabled = *s.Security.UAC
+	}
 	polSys := `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`
-	setVal(polSys, "EnableLUA", RegDWORD, uint32(1))
+	setVal(polSys, "EnableLUA", RegDWORD, boolDWORD(uacEnabled))
 	setVal(polSys, "LocalAccountTokenFilterPolicy", RegDWORD, boolDWORD(!s.SMB.UACRemoteFilter))
 
+	lmCompat := uint32(5)
+	if s.Security.LMCompatibility != nil {
+		lmCompat = *s.Security.LMCompatibility
+	}
 	lsa := `HKLM\SYSTEM\CurrentControlSet\Control\Lsa`
 	setVal(lsa, "RestrictAnonymous", RegDWORD, boolDWORD(!s.SMB.AllowNullSession))
-	setVal(lsa, "LmCompatibilityLevel", RegDWORD, uint32(5))
+	setVal(lsa, "LmCompatibilityLevel", RegDWORD, lmCompat)
+	setVal(lsa, "RunAsPPL", RegDWORD, uint32(0))
+	setVal(lsa, "LsaCfgFlags", RegDWORD, uint32(0))
+
+	// 3b. Pending Reboot & File Rename Operations (Nessus smb_reboot_required.nasl 35453)
+	if s.Security.RebootRequired {
+		setVal(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired`,
+			deterministicWinGUID(s.ComputerName+":reboot"), RegDWORD, uint32(1))
+	}
+	if len(s.Security.PendingFileRenames) > 0 {
+		setVal(`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager`,
+			"PendingFileRenameOperations", RegMultiSZ, s.Security.PendingFileRenames)
+	}
 
 	// 4. Services under HKLM\SYSTEM\CurrentControlSet\Services\*
 	for _, svc := range s.Services {
@@ -247,11 +408,16 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 		setVal(svcKey, "ImagePath", RegExpandSZ, svc.ImagePath)
 		setVal(svcKey, "Start", RegDWORD, serviceStartToDWORD(svc.StartType))
 		setVal(svcKey, "Type", RegDWORD, uint32(0x10)) // SERVICE_WIN32_OWN_PROCESS
+		setVal(svcKey, "DelayedAutostart", RegDWORD, uint32(0))
 		if svc.Account != "" {
 			setVal(svcKey, "ObjectName", RegSZ, svc.Account)
 		}
-		if svc.Description != "" {
-			setVal(svcKey, "Description", RegSZ, svc.Description)
+		desc := svc.Description
+		if desc == "" {
+			desc = svc.DisplayName
+		}
+		if desc != "" {
+			setVal(svcKey, "Description", RegSZ, desc)
 		}
 	}
 
@@ -279,6 +445,9 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 		setVal(appKey, "DisplayName", RegSZ, sw.Name)
 		setVal(appKey, "DisplayVersion", RegSZ, sw.Version)
 		setVal(appKey, "InstallDate", RegSZ, "20240115")
+		vMaj, vMin, _, _ := parseFourPartVersion(sw.Version)
+		setVal(appKey, "VersionMajor", RegDWORD, uint32(vMaj))
+		setVal(appKey, "VersionMinor", RegDWORD, uint32(vMin))
 		if sw.Publisher != "" {
 			setVal(appKey, "Publisher", RegSZ, sw.Publisher)
 		}
@@ -293,6 +462,31 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 			setVal(appKey, "DisplayIcon", RegSZ, pePath+",0")
 		}
 		setVal(appKey, "UninstallString", RegSZ, fmt.Sprintf(`MsiExec.exe /X{%s}`, sanitizeKeyPart(sw.Name)))
+
+		// Synthesize vendor-specific Java / OpenJDK / Eclipse Adoptium registry keys
+		// queried by Nessus java_jre_installed_win.nbin / temurin_java_win_installed.nbin / openjdk_win_installed.nbin.
+		lowName := strings.ToLower(sw.Name)
+		lowPub := strings.ToLower(sw.Publisher)
+		if sw.InstallDir != "" && (strings.Contains(lowName, "openjdk") || strings.Contains(lowName, "jdk") || strings.Contains(lowName, "jre") || strings.Contains(lowName, "java") || strings.Contains(lowPub, "adoptium") || strings.Contains(lowPub, "adoptopenjdk")) {
+			jdkDir := strings.TrimRight(sw.InstallDir, `\`)
+			if strings.Contains(lowPub, "adoptium") || strings.Contains(lowName, "temurin") {
+				setVal(`HKLM\SOFTWARE\Eclipse Adoptium\JDK\`+sw.Version+`\hotspot\MSI`, "Path", RegSZ, jdkDir+`\`)
+			}
+			if strings.Contains(lowPub, "adoptopenjdk") || strings.Contains(lowName, "adoptopenjdk") {
+				setVal(`HKLM\SOFTWARE\AdoptOpenJDK\JDK\`+sw.Version+`\hotspot\MSI`, "Path", RegSZ, jdkDir+`\`)
+			}
+			if strings.Contains(lowName, "jre") && !strings.Contains(lowName, "jdk") {
+				setVal(`HKLM\SOFTWARE\JavaSoft\JRE`, "CurrentVersion", RegSZ, sw.Version)
+				setVal(`HKLM\SOFTWARE\JavaSoft\JRE\`+sw.Version, "JavaHome", RegSZ, jdkDir)
+				setVal(`HKLM\SOFTWARE\JavaSoft\Java Runtime Environment`, "CurrentVersion", RegSZ, sw.Version)
+				setVal(`HKLM\SOFTWARE\JavaSoft\Java Runtime Environment\`+sw.Version, "JavaHome", RegSZ, jdkDir)
+			} else {
+				setVal(`HKLM\SOFTWARE\JavaSoft\JDK`, "CurrentVersion", RegSZ, sw.Version)
+				setVal(`HKLM\SOFTWARE\JavaSoft\JDK\`+sw.Version, "JavaHome", RegSZ, jdkDir)
+				setVal(`HKLM\SOFTWARE\JavaSoft\Java Development Kit`, "CurrentVersion", RegSZ, sw.Version)
+				setVal(`HKLM\SOFTWARE\JavaSoft\Java Development Kit\`+sw.Version, "JavaHome", RegSZ, jdkDir)
+			}
+		}
 	}
 
 	// 7. Hotfixes / CBS Packages (checked by patch inventory clients)
@@ -312,11 +506,25 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 		cbsPkg := fmt.Sprintf(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages\Package_for_%s~31bf3856ad364e35~amd64~~10.0.1.0`, kb)
 		setVal(cbsPkg, "CurrentState", RegDWORD, uint32(112)) // 0x70 = Installed
 		setVal(cbsPkg, "InstallName", RegSZ, fmt.Sprintf("Package_for_%s.mum", kb))
+		ftHigh, ftLow := parseInstallDateToFiletime(hf.InstalledOn)
+		setVal(cbsPkg, "InstallTimeHigh", RegDWORD, ftHigh)
+		setVal(cbsPkg, "InstallTimeLow", RegDWORD, ftLow)
 	}
 
-	// 8. Standard Run keys (so queries don't fail even if empty)
+	// 8. Standard Run keys + scenario startup items (Nessus smb_enum_startup_registry.nasl 58452)
 	ensureKey(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`)
+	ensureKey(`HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`)
 	ensureKey(`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`)
+	for _, item := range s.Security.StartupItems {
+		if item.Name == "" || item.Command == "" {
+			continue
+		}
+		targetKey := `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`
+		if item.Wow64 {
+			targetKey = `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`
+		}
+		setVal(targetKey, item.Name, RegSZ, item.Command)
+	}
 
 	// 9. Apply mutable / scenario registry overrides last
 	for rawKey, vals := range s.RegistryOverrides {
@@ -330,7 +538,10 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 
 // RegGetValue looks up a single value in the live registry tree.
 func (s *WindowsState) RegGetValue(keyPath, valueName string) (RegValue, bool) {
-	tree := s.BuildRegistryTree()
+	return regTreeGetValue(s.BuildRegistryTree(), keyPath, valueName)
+}
+
+func regTreeGetValue(tree map[string]*RegKeyNode, keyPath, valueName string) (RegValue, bool) {
 	_, normKey := NormalizeRegPath(keyPath)
 	node, ok := tree[normKey]
 	if !ok {
@@ -342,7 +553,10 @@ func (s *WindowsState) RegGetValue(keyPath, valueName string) (RegValue, bool) {
 
 // RegListSubkeys returns direct subkey names under keyPath in deterministic order.
 func (s *WindowsState) RegListSubkeys(keyPath string) ([]string, bool) {
-	tree := s.BuildRegistryTree()
+	return regTreeListSubkeys(s.BuildRegistryTree(), keyPath)
+}
+
+func regTreeListSubkeys(tree map[string]*RegKeyNode, keyPath string) ([]string, bool) {
 	_, normKey := NormalizeRegPath(keyPath)
 	if _, ok := tree[normKey]; !ok {
 		return nil, false
@@ -371,7 +585,10 @@ func (s *WindowsState) RegListSubkeys(keyPath string) ([]string, bool) {
 
 // RegListValues returns all values directly under keyPath in deterministic order.
 func (s *WindowsState) RegListValues(keyPath string) ([]RegValue, bool) {
-	tree := s.BuildRegistryTree()
+	return regTreeListValues(s.BuildRegistryTree(), keyPath)
+}
+
+func regTreeListValues(tree map[string]*RegKeyNode, keyPath string) ([]RegValue, bool) {
 	_, normKey := NormalizeRegPath(keyPath)
 	node, ok := tree[normKey]
 	if !ok {

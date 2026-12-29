@@ -12,7 +12,12 @@ import (
 
 	"github.com/dustinnoe/simverse/internal/core"
 	"github.com/dustinnoe/simverse/internal/store"
+	"github.com/dustinnoe/simverse/internal/twins/devices/arista"
+	"github.com/dustinnoe/simverse/internal/twins/devices/aruba"
 	"github.com/dustinnoe/simverse/internal/twins/devices/cisco_ios"
+	"github.com/dustinnoe/simverse/internal/twins/devices/f5_bigip"
+	"github.com/dustinnoe/simverse/internal/twins/devices/fortinet"
+	"github.com/dustinnoe/simverse/internal/twins/devices/juniper"
 	"github.com/dustinnoe/simverse/internal/twins/devices/linux"
 	"github.com/dustinnoe/simverse/internal/twins/devices/paloalto"
 	"github.com/dustinnoe/simverse/internal/twins/devices/windows"
@@ -29,6 +34,7 @@ type Scenario struct {
 	ResetFirst    bool                      `yaml:"reset_first,omitempty" json:"reset_first,omitempty"`
 	PruneDevices  bool                      `yaml:"prune_devices,omitempty" json:"prune_devices,omitempty"`
 	RemoveDevices []string                  `yaml:"remove_devices,omitempty" json:"remove_devices,omitempty"`
+	Network       *core.NetworkTopologySpec `yaml:"network,omitempty" json:"network,omitempty"`
 	SaaS          map[string]map[string]any `yaml:"saas,omitempty" json:"saas,omitempty"`
 	Devices       []DeviceSpec              `yaml:"devices,omitempty" json:"devices,omitempty"`
 	Faults        []core.FaultRule          `yaml:"faults,omitempty" json:"faults,omitempty"`
@@ -36,11 +42,14 @@ type Scenario struct {
 
 // DeviceSpec configures a network device twin inside a scenario or dynamic load request.
 type DeviceSpec struct {
-	ID       string         `yaml:"id" json:"id"`
-	Vendor   string         `yaml:"vendor" json:"vendor"` // paloalto | cisco_ios | linux | windows
-	IP       string         `yaml:"ip" json:"ip"`
-	Hostname string         `yaml:"hostname,omitempty" json:"hostname,omitempty"`
-	Config   map[string]any `yaml:"config,omitempty" json:"config,omitempty"`
+	ID         string         `yaml:"id" json:"id"`
+	Vendor     string         `yaml:"vendor" json:"vendor"` // paloalto | cisco_ios | f5_bigip | fortinet | linux | windows
+	Role       string         `yaml:"role,omitempty" json:"role,omitempty"`               // firewall | router | switch_l2 | switch_l3 | host
+	Subnet     string         `yaml:"subnet,omitempty" json:"subnet,omitempty"`           // optional topology subnet ID
+	SwitchPort string         `yaml:"switch_port,omitempty" json:"switch_port,omitempty"` // optional switch access port
+	IP         string         `yaml:"ip" json:"ip"`
+	Hostname   string         `yaml:"hostname,omitempty" json:"hostname,omitempty"`
+	Config     map[string]any `yaml:"config,omitempty" json:"config,omitempty"`
 }
 
 // SaaSSpec configures a built-in SaaS twin for dynamic loading via /_admin/twins/saas.
@@ -52,12 +61,14 @@ type SaaSSpec struct {
 // Loader parses YAML/JSON scenarios and orchestrates dynamic loading and unloading
 // of SaaS twins, Device twins, and Fault rules.
 type Loader struct {
-	registry    *core.Registry
-	store       *store.Store
-	faults      *core.FaultEngine
-	ca          *core.CA
-	deviceCIDR  netip.Prefix
-	reservedIPs map[netip.Addr]bool
+	registry        *core.Registry
+	store           *store.Store
+	faults          *core.FaultEngine
+	topology        *core.TopologyEngine
+	ca              *core.CA
+	deviceCIDR      netip.Prefix
+	reservedIPs     map[netip.Addr]bool
+	tunnelGatewayIP netip.Addr
 
 	mu sync.Mutex
 }
@@ -86,16 +97,30 @@ func (l *Loader) SetDeviceCIDR(cidr netip.Prefix) {
 	l.deviceCIDR = cidr
 }
 
+// SetTopology wires the virtual network TopologyEngine so scenarios with a `network:` block
+// compile and activate multi-hop routing and optional link latency automatically.
+func (l *Loader) SetTopology(t *core.TopologyEngine) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.topology = t
+}
+
 // SetReservedIPs registers IP addresses (e.g., WireGuard tunnel gateway/client IPs) that
-// must never be assigned to a DeviceTwin.
+// must never be assigned to a DeviceTwin in flat mode. When a routed scenario designates
+// an explicit network.ingress device matching the tunnel gateway IP (ips[0]), that edge
+// device is permitted to claim the gateway IP.
 func (l *Loader) SetReservedIPs(ips ...netip.Addr) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.reservedIPs = make(map[netip.Addr]bool, len(ips))
-	for _, ip := range ips {
+	l.tunnelGatewayIP = netip.Addr{}
+	for idx, ip := range ips {
 		ip = ip.Unmap()
 		if ip.IsValid() {
 			l.reservedIPs[ip] = true
+			if idx == 0 {
+				l.tunnelGatewayIP = ip
+			}
 		}
 	}
 }
@@ -126,6 +151,9 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 		}
 		if l.faults != nil {
 			l.faults.Clear()
+		}
+		if sc.Network == nil && l.topology != nil {
+			l.topology.Clear()
 		}
 	}
 
@@ -168,8 +196,24 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 		seededSaaS = append(seededSaaS, twinName)
 	}
 
+	// Determine if the routed topology explicitly assigns the tunnel gateway IP to its ingress edge device.
+	var ingressDevID string
+	var allowIngressGW netip.Addr
+	if sc.Network != nil && l.tunnelGatewayIP.IsValid() {
+		ingressDevID = strings.ToLower(strings.TrimSpace(sc.Network.Ingress.Device))
+		if ingressDevID != "" {
+			allowIngressGW = l.tunnelGatewayIP
+		}
+	}
+
 	seededDevices := make([]string, 0, len(sc.Devices))
+	specByID := make(map[string]DeviceSpec, len(sc.Devices))
 	for _, spec := range sc.Devices {
+		specByID[strings.ToLower(strings.TrimSpace(spec.ID))] = spec
+		allowGW := netip.Addr{}
+		if allowIngressGW.IsValid() && strings.EqualFold(strings.TrimSpace(spec.ID), ingressDevID) {
+			allowGW = allowIngressGW
+		}
 		dev, ok := l.registry.LookupDeviceByID(spec.ID)
 		if ok && l.deviceSpecChanged(dev, spec) {
 			if _, err := l.unloadDeviceLocked(ctx, spec.ID, false); err != nil {
@@ -178,7 +222,7 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 			ok = false
 		}
 		if !ok {
-			created, err := l.loadNewDeviceLocked(ctx, spec)
+			created, err := l.loadNewDeviceLocked(ctx, spec, allowGW)
 			if err != nil {
 				return nil, err
 			}
@@ -194,6 +238,59 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 		}
 		seededDevices = append(seededDevices, dev.ID())
 	}
+
+	if sc.Network != nil && l.topology != nil {
+		allDevs := l.registry.DeviceTwins()
+		metas := make([]core.DeviceNetMeta, 0, len(allDevs))
+		for _, dev := range allDevs {
+			key := strings.ToLower(strings.TrimSpace(dev.ID()))
+			sp := specByID[key]
+			metas = append(metas, core.DeviceNetMeta{
+				ID:         dev.ID(),
+				Vendor:     dev.Vendor(),
+				Hostname:   dev.Hostname(),
+				IP:         dev.IP().Unmap(),
+				Role:       sp.Role,
+				Subnet:     sp.Subnet,
+				SwitchPort: sp.SwitchPort,
+			})
+		}
+		if err := l.topology.Apply(sc.Network, metas); err != nil {
+			return nil, fmt.Errorf("apply scenario network topology: %w", err)
+		}
+		// Auto-populate network device CLI/SNMP interfaces from the compiled topology
+		// unless the scenario explicitly provided custom config.interfaces.
+		for _, spec := range sc.Devices {
+			if hasExplicitInterfaces(spec.Config) {
+				continue
+			}
+			dev, ok := l.registry.LookupDeviceByID(spec.ID)
+			if !ok {
+				continue
+			}
+			ifaces := l.topology.DeviceInterfaces(dev.ID())
+			if len(ifaces) == 0 {
+				continue
+			}
+			synth := synthesizeVendorInterfaces(dev.Vendor(), ifaces)
+			if len(synth) == 0 {
+				continue
+			}
+			merged := make(map[string]any, len(spec.Config)+1)
+			for k, v := range spec.Config {
+				merged[k] = v
+			}
+			merged["interfaces"] = synth
+			norm, err := normalizeMap(merged)
+			if err != nil {
+				return nil, fmt.Errorf("normalize device %q topology interfaces: %w", spec.ID, err)
+			}
+			if err := dev.Seed(ctx, norm); err != nil {
+				return nil, fmt.Errorf("seed device %q topology interfaces: %w", spec.ID, err)
+			}
+		}
+	}
+
 	if len(seededDevices) > 0 {
 		l.registry.NotifyDevicesChanged()
 	}
@@ -207,13 +304,17 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 	}
 
 	sort.Strings(unloadedDevices)
-	return map[string]any{
+	result := map[string]any{
 		"scenario":         sc.Name,
 		"saas_seeded":      seededSaaS,
 		"devices_seeded":   seededDevices,
 		"devices_unloaded": unloadedDevices,
 		"faults_applied":   len(sc.Faults),
-	}, nil
+	}
+	if l.topology != nil && l.topology.Active() {
+		result["network_topology"] = l.topology.Summary()
+	}
+	return result, nil
 }
 
 // LoadDeviceBytes parses a JSON or YAML DeviceSpec and dynamically loads the device twin.
@@ -240,7 +341,7 @@ func (l *Loader) LoadDevice(ctx context.Context, spec DeviceSpec, replace bool) 
 	spec.ID = id
 
 	// Validate spec before unloading any existing twin so invalid requests leave live state untouched.
-	ip, host, vendor, err := l.validateDeviceSpecLocked(spec)
+	ip, host, vendor, err := l.validateDeviceSpecLocked(spec, netip.Addr{})
 	if err != nil {
 		return core.DeviceSummary{}, err
 	}
@@ -267,7 +368,7 @@ func (l *Loader) LoadDevice(ctx context.Context, spec DeviceSpec, replace bool) 
 	}
 	_ = vendor
 
-	dev, err := l.loadNewDeviceLocked(ctx, spec)
+	dev, err := l.loadNewDeviceLocked(ctx, spec, netip.Addr{})
 	if err != nil {
 		return core.DeviceSummary{}, err
 	}
@@ -478,8 +579,8 @@ func (l *Loader) unloadDeviceLocked(ctx context.Context, id string, purgeAudit b
 	}, nil
 }
 
-func (l *Loader) loadNewDeviceLocked(ctx context.Context, spec DeviceSpec) (core.DeviceTwin, error) {
-	ip, host, vendor, err := l.validateDeviceSpecLocked(spec)
+func (l *Loader) loadNewDeviceLocked(ctx context.Context, spec DeviceSpec, allowReservedIP netip.Addr) (core.DeviceTwin, error) {
+	ip, host, vendor, err := l.validateDeviceSpecLocked(spec, allowReservedIP)
 	if err != nil {
 		return nil, err
 	}
@@ -531,7 +632,7 @@ func (l *Loader) deviceSpecChanged(existing core.DeviceTwin, spec DeviceSpec) bo
 	return false
 }
 
-func (l *Loader) validateDeviceSpecLocked(spec DeviceSpec) (netip.Addr, string, string, error) {
+func (l *Loader) validateDeviceSpecLocked(spec DeviceSpec, allowReservedIP netip.Addr) (netip.Addr, string, string, error) {
 	id := strings.TrimSpace(spec.ID)
 	if id == "" {
 		return netip.Addr{}, "", "", fmt.Errorf("device spec requires id")
@@ -557,7 +658,7 @@ func (l *Loader) validateDeviceSpecLocked(spec DeviceSpec) (netip.Addr, string, 
 			}
 		}
 	}
-	if l.reservedIPs[ip] {
+	if l.reservedIPs[ip] && (!allowReservedIP.IsValid() || ip != allowReservedIP.Unmap()) {
 		return netip.Addr{}, "", "", fmt.Errorf("device %q IP %s is reserved for the WireGuard tunnel", id, ip.String())
 	}
 
@@ -574,6 +675,16 @@ func (l *Loader) instantiateDevice(id, vendor string, ip netip.Addr, host string
 		return paloalto.New(id, ip, host, l.store), nil
 	case "cisco_ios":
 		return cisco_ios.New(id, ip, host, l.store), nil
+	case "f5_bigip":
+		return f5_bigip.New(id, ip, host, l.store), nil
+	case "fortinet":
+		return fortinet.New(id, ip, host, l.store), nil
+	case "juniper":
+		return juniper.New(id, ip, host, l.store), nil
+	case "arista":
+		return arista.New(id, ip, host, l.store), nil
+	case "aruba":
+		return aruba.New(id, ip, host, l.store), nil
 	case "windows":
 		return windows.New(id, ip, host, l.store), nil
 	case "linux":
@@ -598,10 +709,24 @@ func (l *Loader) instantiateSaaS(name string) (core.SaaSTwin, error) {
 
 func canonicalVendor(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "paloalto", "panos":
+	case "paloalto", "panos", "pan-os":
 		return "paloalto"
-	case "cisco_ios", "cisco", "ios":
+	case "cisco_ios", "cisco", "ios", "ios_xe", "ios-xe", "cisco_ios_xe",
+		"nxos", "nx-os", "cisco_nxos", "asa", "cisco_asa",
+		"ios_xr", "ios-xr", "cisco_ios_xr", "ftd", "cisco_ftd", "firepower",
+		"viptela", "cisco_viptela", "sdwan", "ise", "cisco_ise",
+		"asyncos", "cisco_asyncos", "esa", "wsa", "sma", "wlc", "cisco_wlc":
 		return "cisco_ios"
+	case "f5_bigip", "f5", "bigip", "big-ip", "bigiq", "big-iq", "tmos":
+		return "f5_bigip"
+	case "fortinet", "fortigate", "fortios", "fortimanager", "fortianalyzer", "fortiweb", "fortiswitch":
+		return "fortinet"
+	case "juniper", "junos", "srx", "mx", "ex", "qfx":
+		return "juniper"
+	case "arista", "arista_eos", "eos", "veos", "ceos":
+		return "arista"
+	case "aruba", "hpe_aruba", "aruba_cx", "arubaos", "arubaos_cx", "arubaos_switch", "clearpass", "cppm":
+		return "aruba"
 	case "windows", "win", "win10", "win11", "windows_client":
 		return "windows"
 	case "linux", "ubuntu", "debian", "rhel", "centos", "rocky", "alpine":
@@ -630,4 +755,85 @@ func normalizeMap(in map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+func hasExplicitInterfaces(cfg map[string]any) bool {
+	if len(cfg) == 0 {
+		return false
+	}
+	_, ok := cfg["interfaces"]
+	return ok
+}
+
+func prefixToDottedMask(bits int) string {
+	if bits <= 0 {
+		return "0.0.0.0"
+	}
+	if bits > 32 {
+		bits = 32
+	}
+	mask := ^uint32(0) << uint(32-bits)
+	return fmt.Sprintf("%d.%d.%d.%d", byte(mask>>24), byte(mask>>16), byte(mask>>8), byte(mask))
+}
+
+func synthesizeVendorInterfaces(vendor string, ifaces []core.TopologyInterfaceInfo) []map[string]any {
+	switch strings.ToLower(strings.TrimSpace(vendor)) {
+	case "cisco_ios":
+		out := make([]map[string]any, 0, len(ifaces))
+		for i, inf := range ifaces {
+			out = append(out, map[string]any{
+				"index":       i + 1,
+				"name":        inf.Name,
+				"ip_address":  inf.IP.String(),
+				"subnet_mask": prefixToDottedMask(inf.Prefix.Bits()),
+				"admin_up":    inf.AdminUp,
+				"description": inf.Description,
+			})
+		}
+		return out
+
+	case "paloalto":
+		out := make([]map[string]any, 0, len(ifaces))
+		for i, inf := range ifaces {
+			zone := inf.Zone
+			if zone == "" {
+				zone = "trust"
+			}
+			out = append(out, map[string]any{
+				"id":         16 + i,
+				"name":       inf.Name,
+				"zone":       zone,
+				"vsys":       1,
+				"forwarding": "vr:default",
+				"ip_address": fmt.Sprintf("%s/%d", inf.IP.String(), inf.Prefix.Bits()),
+				"speed":      "1000/full/up",
+				"admin_up":   inf.AdminUp,
+			})
+		}
+		return out
+
+	case "fortinet":
+		out := make([]map[string]any, 0, len(ifaces))
+		for i, inf := range ifaces {
+			role := "lan"
+			if strings.EqualFold(inf.Zone, "untrust") || strings.EqualFold(inf.Zone, "wan") {
+				role = "wan"
+			} else if strings.EqualFold(inf.Zone, "dmz") {
+				role = "dmz"
+			}
+			out = append(out, map[string]any{
+				"index":       i + 1,
+				"name":        inf.Name,
+				"ip_address":  inf.IP.String(),
+				"subnet_mask": prefixToDottedMask(inf.Prefix.Bits()),
+				"admin_up":    inf.AdminUp,
+				"role":        role,
+				"allowaccess": "ping https ssh snmp",
+			})
+		}
+		return out
+
+	default:
+		return nil
+	}
 }

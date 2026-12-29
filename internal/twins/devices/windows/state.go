@@ -9,17 +9,19 @@ import (
 // OSProfile captures core Windows version metadata used consistently across
 // NTLMSSP TargetInfo, Registry (CurrentVersion), PE file stubs, WMI, and systeminfo.
 type OSProfile struct {
-	ID             string `json:"id"`
-	ProductName    string `json:"product_name"`
-	EditionID      string `json:"edition_id"`
-	DisplayVersion string `json:"display_version"`
-	MajorVersion   uint8  `json:"major_version"`
-	MinorVersion   uint8  `json:"minor_version"`
-	BuildNumber    uint16 `json:"build_number"`
-	UBR            uint32 `json:"ubr"`
-	Architecture   string `json:"architecture"` // x64 | x86
-	CSDVersion     string `json:"csd_version,omitempty"`
-	ProductType    string `json:"product_type"` // WinNT | ServerNT
+	ID               string `json:"id"`
+	ProductName      string `json:"product_name"`
+	EditionID        string `json:"edition_id"`
+	InstallationType string `json:"installation_type,omitempty"` // Client | Server | Server Core
+	DisplayVersion   string `json:"display_version"`
+	MajorVersion     uint8  `json:"major_version"`
+	MinorVersion     uint8  `json:"minor_version"`
+	BuildNumber      uint16 `json:"build_number"`
+	UBR              uint32 `json:"ubr"`
+	Architecture     string `json:"architecture"` // x64 | x86
+	CSDVersion       string `json:"csd_version,omitempty"`
+	ProductType      string `json:"product_type"` // WinNT | ServerNT | LanmanNT
+	BuildLabEx       string `json:"build_lab_ex,omitempty"`
 }
 
 // SSHConfig controls whether OpenSSH for Windows is installed and actively listening on :22.
@@ -158,12 +160,14 @@ type EventLogEntry struct {
 
 // PasswordPolicy models local Windows password / lockout policy reported via SAMR & `net accounts`.
 type PasswordPolicy struct {
-	MinLength          uint16 `json:"min_length" yaml:"min_length"`
-	MaxAgeDays         uint16 `json:"max_age_days" yaml:"max_age_days"`
-	MinAgeDays         uint16 `json:"min_age_days" yaml:"min_age_days"`
-	LockoutThreshold   uint16 `json:"lockout_threshold" yaml:"lockout_threshold"`
-	HistoryLength      uint16 `json:"history_length" yaml:"history_length"`
-	ComplexityRequired bool   `json:"complexity_required" yaml:"complexity_required"`
+	MinLength                 uint16 `json:"min_length" yaml:"min_length"`
+	MaxAgeDays                uint16 `json:"max_age_days" yaml:"max_age_days"`
+	MinAgeDays                uint16 `json:"min_age_days" yaml:"min_age_days"`
+	LockoutThreshold          uint16 `json:"lockout_threshold" yaml:"lockout_threshold"`
+	LockoutDurationMinutes    uint16 `json:"lockout_duration_minutes,omitempty" yaml:"lockout_duration_minutes,omitempty"`
+	LockoutObservationMinutes uint16 `json:"lockout_observation_minutes,omitempty" yaml:"lockout_observation_minutes,omitempty"`
+	HistoryLength             uint16 `json:"history_length" yaml:"history_length"`
+	ComplexityRequired        bool   `json:"complexity_required" yaml:"complexity_required"`
 }
 
 // FileSeed describes a file to seed into the Windows VFS from a scenario YAML.
@@ -213,6 +217,8 @@ type RegValue struct {
 
 // WindowsState holds the entire persistent, snapshot-compatible state of a simulated Windows host.
 type WindowsState struct {
+	SchemaVersion     string                         `json:"schema_version,omitempty"`
+	IP                string                         `json:"ip,omitempty"`
 	ComputerName      string                         `json:"computer_name"`
 	Domain            string                         `json:"domain"`
 	Workgroup         string                         `json:"workgroup"`
@@ -220,6 +226,11 @@ type WindowsState struct {
 	MachineSID        string                         `json:"machine_sid"`
 	RegisteredOwner   string                         `json:"registered_owner"`
 	OS                OSProfile                      `json:"os"`
+	Hardware          HardwareProfile                `json:"hardware,omitempty"`
+	Clock             ClockConfig                    `json:"clock,omitempty"`
+	Network           NetworkConfig                  `json:"network,omitempty"`
+	Storage           StorageConfig                  `json:"storage,omitempty"`
+	Security          SecurityConfig                 `json:"security,omitempty"`
 	SSH               SSHConfig                      `json:"ssh"`
 	SMB               SMBConfig                      `json:"smb"`
 	WinRM             WinRMConfig                    `json:"winrm"`
@@ -231,6 +242,7 @@ type WindowsState struct {
 	Software          []SoftwareEntry                `json:"software"`
 	AppxPackages      []AppxPackageEntry             `json:"appx_packages,omitempty"`
 	ScheduledTasks    []ScheduledTaskEntry           `json:"scheduled_tasks,omitempty"`
+	ListeningPorts    []PortEntry                    `json:"listening_ports,omitempty"`
 	EnvVars           map[string]string              `json:"env_vars,omitempty"`
 	CLIResponses      map[string]string              `json:"cli_responses,omitempty"`
 	Processes         []ProcessEntry                 `json:"processes"`
@@ -244,46 +256,342 @@ type WindowsState struct {
 // BuiltinOSProfile returns a realistic OS profile by preset name.
 func BuiltinOSProfile(name string) OSProfile {
 	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "windows_11_24h2", "win11_24h2":
+		return OSProfile{
+			ID:               "windows_11_24h2",
+			ProductName:      "Windows 11 Pro",
+			EditionID:        "Professional",
+			InstallationType: "Client",
+			DisplayVersion:   "24H2",
+			MajorVersion:     10,
+			MinorVersion:     0,
+			BuildNumber:      26100,
+			UBR:              2033,
+			Architecture:     "x64",
+			ProductType:      "WinNT",
+			BuildLabEx:       "26100.1.amd64fre.ge_release.240331-1435",
+		}
 	case "windows_11_23h2", "win11_23h2", "win11":
 		return OSProfile{
-			ID:             "windows_11_23h2",
-			ProductName:    "Windows 11 Pro",
-			EditionID:      "Professional",
-			DisplayVersion: "23H2",
-			MajorVersion:   10,
-			MinorVersion:   0,
-			BuildNumber:    22631,
-			UBR:            3296,
-			Architecture:   "x64",
-			ProductType:    "WinNT",
+			ID:               "windows_11_23h2",
+			ProductName:      "Windows 11 Pro",
+			EditionID:        "Professional",
+			InstallationType: "Client",
+			DisplayVersion:   "23H2",
+			MajorVersion:     10,
+			MinorVersion:     0,
+			BuildNumber:      22631,
+			UBR:              3296,
+			Architecture:     "x64",
+			ProductType:      "WinNT",
+			BuildLabEx:       "22621.1.amd64fre.ni_release.220506-1250",
+		}
+	case "windows_server_2019", "server_2019", "win2019":
+		return OSProfile{
+			ID:               "windows_server_2019",
+			ProductName:      "Windows Server 2019 Standard",
+			EditionID:        "ServerStandard",
+			InstallationType: "Server",
+			DisplayVersion:   "1809",
+			MajorVersion:     10,
+			MinorVersion:     0,
+			BuildNumber:      17763,
+			UBR:              5458,
+			Architecture:     "x64",
+			ProductType:      "ServerNT",
+			BuildLabEx:       "17763.1.amd64fre.rs5_release.180914-1434",
 		}
 	case "windows_server_2022", "server_2022", "win2022":
 		return OSProfile{
-			ID:             "windows_server_2022",
-			ProductName:    "Windows Server 2022 Standard",
-			EditionID:      "ServerStandard",
-			DisplayVersion: "21H2",
-			MajorVersion:   10,
-			MinorVersion:   0,
-			BuildNumber:    20348,
-			UBR:            2227,
-			Architecture:   "x64",
-			ProductType:    "ServerNT",
+			ID:               "windows_server_2022",
+			ProductName:      "Windows Server 2022 Standard",
+			EditionID:        "ServerStandard",
+			InstallationType: "Server",
+			DisplayVersion:   "21H2",
+			MajorVersion:     10,
+			MinorVersion:     0,
+			BuildNumber:      20348,
+			UBR:              2227,
+			Architecture:     "x64",
+			ProductType:      "ServerNT",
+			BuildLabEx:       "20348.1.amd64fre.fe_release.210507-1500",
+		}
+	case "windows_server_2025", "server_2025", "win2025":
+		return OSProfile{
+			ID:               "windows_server_2025",
+			ProductName:      "Windows Server 2025 Standard",
+			EditionID:        "ServerStandard",
+			InstallationType: "Server",
+			DisplayVersion:   "24H2",
+			MajorVersion:     10,
+			MinorVersion:     0,
+			BuildNumber:      26100,
+			UBR:              2314,
+			Architecture:     "x64",
+			ProductType:      "ServerNT",
+			BuildLabEx:       "26100.1.amd64fre.ge_release.240331-1435",
 		}
 	default:
 		return OSProfile{
-			ID:             "windows_10_22h2",
-			ProductName:    "Windows 10 Pro",
-			EditionID:      "Professional",
-			DisplayVersion: "22H2",
-			MajorVersion:   10,
-			MinorVersion:   0,
-			BuildNumber:    19045,
-			UBR:            3636,
-			Architecture:   "x64",
-			ProductType:    "WinNT",
+			ID:               "windows_10_22h2",
+			ProductName:      "Windows 10 Pro",
+			EditionID:        "Professional",
+			InstallationType: "Client",
+			DisplayVersion:   "22H2",
+			MajorVersion:     10,
+			MinorVersion:     0,
+			BuildNumber:      19045,
+			UBR:              3636,
+			Architecture:     "x64",
+			ProductType:      "WinNT",
+			BuildLabEx:       "19041.1.amd64fre.vb_release.191206-1406",
 		}
 	}
+}
+
+func (s *WindowsState) effectiveHardware() HardwareProfile {
+	seedKey := s.ComputerName + "|" + s.DNSDomain + "|" + s.IP
+	def := BuiltinHardwareProfile(s.Hardware.Preset, seedKey)
+	hw := s.Hardware
+	if hw.Preset == "" {
+		hw.Preset = def.Preset
+	}
+	if hw.CPUs <= 0 {
+		hw.CPUs = def.CPUs
+	}
+	if hw.Cores <= 0 {
+		hw.Cores = hw.CPUs
+	}
+	if hw.Sockets <= 0 {
+		hw.Sockets = def.Sockets
+	}
+	if hw.CPUModel == "" {
+		hw.CPUModel = def.CPUModel
+	}
+	if hw.MemoryMB == 0 {
+		hw.MemoryMB = def.MemoryMB
+	}
+	if hw.Manufacturer == "" {
+		hw.Manufacturer = def.Manufacturer
+	}
+	if hw.Model == "" {
+		hw.Model = def.Model
+	}
+	if hw.SerialNumber == "" {
+		hw.SerialNumber = def.SerialNumber
+	}
+	if hw.UUID == "" {
+		hw.UUID = def.UUID
+	}
+	if hw.BIOSVendor == "" {
+		hw.BIOSVendor = def.BIOSVendor
+	}
+	if hw.BIOSVersion == "" {
+		hw.BIOSVersion = def.BIOSVersion
+	}
+	if hw.BIOSDate == "" {
+		hw.BIOSDate = def.BIOSDate
+	}
+	if hw.BoardVendor == "" {
+		hw.BoardVendor = def.BoardVendor
+	}
+	if hw.BoardProduct == "" {
+		hw.BoardProduct = def.BoardProduct
+	}
+	if hw.ChassisCode == 0 {
+		hw.ChassisCode = def.ChassisCode
+	}
+	if hw.AssetTag == "" {
+		hw.AssetTag = def.AssetTag
+	}
+	if hw.Virtualized == nil {
+		hw.Virtualized = def.Virtualized
+	}
+	if hw.UEFI == nil {
+		hw.UEFI = def.UEFI
+	}
+	if hw.SecureBoot == nil {
+		hw.SecureBoot = def.SecureBoot
+	}
+	return hw
+}
+
+func (s *WindowsState) effectiveSecureBoot() bool {
+	hw := s.effectiveHardware()
+	return hw.SecureBoot != nil && *hw.SecureBoot
+}
+
+func (s *WindowsState) effectiveInterfaces(fallbackIP string) []NetworkInterface {
+	ip := s.IP
+	if ip == "" {
+		ip = fallbackIP
+	}
+	if len(s.Network.Interfaces) == 0 {
+		addrs := []string{}
+		if ip != "" {
+			addrs = append(addrs, ip+"/16")
+		}
+		return []NetworkInterface{
+			{
+				Name:          "Ethernet0",
+				Description:   "Intel(R) PRO/1000 MT Network Connection",
+				DriverVersion: "12.19.1.37",
+				Manufacturer:  "Intel Corporation",
+				GUID:          deterministicWinGUID(s.ComputerName + "|" + ip + "|Ethernet0"),
+				Addresses:     addrs,
+				MAC:           deterministicWinMAC(s.ComputerName + "|" + ip + "|Ethernet0"),
+				MTU:           1500,
+				Physical:      boolPtr(true),
+				Enabled:       boolPtr(true),
+			},
+		}
+	}
+	out := make([]NetworkInterface, 0, len(s.Network.Interfaces))
+	for i, nic := range s.Network.Interfaces {
+		if nic.Name == "" {
+			nic.Name = fmt.Sprintf("Ethernet%d", i)
+		}
+		if nic.Description == "" {
+			nic.Description = "Intel(R) PRO/1000 MT Network Connection"
+		}
+		if nic.DriverVersion == "" {
+			nic.DriverVersion = "12.19.1.37"
+		}
+		if nic.Manufacturer == "" {
+			nic.Manufacturer = "Intel Corporation"
+		}
+		if nic.GUID == "" {
+			nic.GUID = deterministicWinGUID(s.ComputerName + "|" + ip + "|" + nic.Name)
+		}
+		if len(nic.Addresses) == 0 && i == 0 && ip != "" {
+			nic.Addresses = []string{ip + "/16"}
+		}
+		if nic.MAC == "" {
+			nic.MAC = deterministicWinMAC(s.ComputerName + "|" + ip + "|" + nic.Name)
+		}
+		if nic.MTU == 0 {
+			nic.MTU = 1500
+		}
+		if nic.Physical == nil {
+			nic.Physical = boolPtr(true)
+		}
+		if nic.Enabled == nil {
+			nic.Enabled = boolPtr(true)
+		}
+		out = append(out, nic)
+	}
+	return out
+}
+
+func (s *WindowsState) effectiveDNS() DNSConfig {
+	dns := s.Network.DNS
+	if len(dns.Nameservers) == 0 {
+		dns.Nameservers = []string{"10.10.0.1"}
+	}
+	if len(dns.Search) == 0 && s.DNSDomain != "" {
+		dns.Search = []string{s.DNSDomain}
+	}
+	return dns
+}
+
+func (s *WindowsState) effectiveVolumes() []VolumeConfig {
+	if len(s.Storage.Volumes) == 0 {
+		return []VolumeConfig{
+			{
+				DriveLetter: "C:",
+				Label:       "OS",
+				FileSystem:  "NTFS",
+				SizeGB:      120,
+				FreeGB:      64,
+				DriveType:   3,
+			},
+		}
+	}
+	out := make([]VolumeConfig, 0, len(s.Storage.Volumes))
+	for _, v := range s.Storage.Volumes {
+		dl := strings.ToUpper(strings.TrimSpace(v.DriveLetter))
+		if dl == "" {
+			continue
+		}
+		if len(dl) == 1 {
+			dl += ":"
+		}
+		v.DriveLetter = dl
+		if v.FileSystem == "" {
+			v.FileSystem = "NTFS"
+		}
+		if v.SizeGB == 0 {
+			v.SizeGB = 120
+		}
+		if v.FreeGB == 0 || v.FreeGB > v.SizeGB {
+			v.FreeGB = v.SizeGB / 2
+		}
+		if v.DriveType == 0 {
+			v.DriveType = 3
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func (s *WindowsState) effectiveBootTime() time.Time {
+	now := time.Now().UTC()
+	if strings.TrimSpace(s.Clock.FixedTime) != "" {
+		if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(s.Clock.FixedTime)); err == nil {
+			now = parsed.UTC()
+		}
+	}
+	if strings.TrimSpace(s.Clock.TimeOffset) != "" {
+		if d, err := parseFlexibleDuration(s.Clock.TimeOffset); err == nil {
+			now = now.Add(d)
+		}
+	}
+	if strings.TrimSpace(s.Clock.Uptime) != "" {
+		if d, err := parseFlexibleDuration(s.Clock.Uptime); err == nil && d > 0 {
+			return now.Add(-d)
+		}
+	}
+	if !s.BootTime.IsZero() {
+		return s.BootTime.UTC()
+	}
+	return now.Add(-2 * time.Hour)
+}
+
+func (s *WindowsState) effectiveDefender() DefenderConfig {
+	d := s.Security.Defender
+	if d.Enabled == nil {
+		d.Enabled = boolPtr(s.ServiceRunning("WinDefend"))
+	}
+	if d.RealTimeProtection == nil {
+		d.RealTimeProtection = boolPtr(*d.Enabled)
+	}
+	if d.ProductName == "" {
+		d.ProductName = "Windows Defender"
+	}
+	if d.AVSignatureVersion == "" {
+		d.AVSignatureVersion = "1.403.1120.0"
+	}
+	if d.EngineVersion == "" {
+		d.EngineVersion = "1.1.23110.2"
+	}
+	if d.ProductVersion == "" {
+		d.ProductVersion = "4.18.23110.3"
+	}
+	if d.LastUpdated == "" {
+		d.LastUpdated = "2024-01-15T12:00:00Z"
+	}
+	return d
+}
+
+func (s *WindowsState) effectiveFirewall() FirewallConfig {
+	fw := s.Security.Firewall
+	if fw.Enabled == nil {
+		fw.Enabled = boolPtr(true)
+	}
+	if fw.ProductName == "" {
+		fw.ProductName = "Windows Firewall"
+	}
+	return fw
 }
 
 // FullVersionString returns e.g. "10.0.19045.3636".

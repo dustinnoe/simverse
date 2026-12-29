@@ -34,3 +34,26 @@ curl --cacert simverse-ca.pem -X POST https://slack.simverse/api/admin.users.rev
   -H "Content-Type: application/json" \
   -d '{"user_id":"U00000099"}'
 ```
+
+## Minimal Twin & Scenario Configuration
+
+The Slack twin is auto-registered when `simversed` starts (`saas: { slack: {} }` to seed empty). Supported seed keys under `saas.slack`:
+
+- `channels[]`: `name`, `id` *(auto-assigned `C00000001`, ...)*, `topic`, `is_private`, `is_archived`
+- `users[]`: `name`, `id` *(auto-assigned `U00000001`, ...)*, `real_name`, `email`, `deleted`, `session_revoked`
+- `messages[]`: `channel` *(channel ID or name)*, `text`, `user` *(default `U00000001`)*, `ts`, `thread_ts`
+
+```yaml
+saas:
+  slack:
+    channels:
+      - name: secops
+        topic: "Incident response channel"
+    users:
+      - id: U00000099
+        name: svc-build
+        email: svc-build@acme.simverse
+    messages:
+      - channel: secops
+        text: "Alert: suspicious token activity detected."
+```

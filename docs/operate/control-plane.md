@@ -8,7 +8,7 @@ The Control Plane is exposed on `:9090` (and over HTTPS at `https://admin.simver
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `GET` | `/_admin/health` | Health status, active TLD, SQL dialect, twin counts, and WireGuard status |
+| `GET` | `/_admin/health` | Health status, active TLD, SQL dialect, twin counts, WireGuard/TUN status, and `topology_active` flag |
 | `GET` | `/_admin/twins` | Lists all registered SaaS hostnames, device IPs, hostnames, active ports, and localhost fallback ports |
 | `GET` | `/_admin/twins/devices` | Lists all registered device twins |
 | `POST` | `/_admin/twins/devices` | Dynamically loads a new device twin from JSON/YAML (`?replace=true` replaces an existing ID) |
@@ -20,8 +20,14 @@ The Control Plane is exposed on `:9090` (and over HTTPS at `https://admin.simver
 | `POST` | `/_admin/twins/saas` | Dynamically loads a built-in SaaS twin (`github`, `jira`, `slack`; `?replace=true` optional) |
 | `GET` | `/_admin/twins/saas/{name}` | Inspects a single registered SaaS twin |
 | `DELETE` | `/_admin/twins/saas/{name}` | Cleanly unloads a SaaS twin, removing its DNS/HTTP routes, TLS cert cache, fault rules, and persisted state (`?purge_audit=true` optional) |
-| `POST` | `/_admin/reset` | Resets all SaaS and Device twins back to baseline and clears active faults (`?clear_audit=true` also wipes audit logs) |
-| `POST` | `/_admin/seed` | Applies a YAML or JSON scenario payload from the request body (supports `prune_devices` and `remove_devices`) |
+| `POST` | `/_admin/reset` | Resets all SaaS and Device twins back to baseline, clears active faults, and restores baseline topology link/latency overrides (`?clear_audit=true` also wipes audit logs) |
+| `POST` | `/_admin/seed` | Applies a YAML or JSON scenario payload from the request body (supports `network`, `prune_devices`, and `remove_devices`) |
+| `GET` | `/_admin/network` | Returns the active multi-hop virtual network topology, subnets, transit links, nodes, and per-router FIBs |
+| `DELETE` | `/_admin/network` | Clears the active routed topology and returns to flat networking mode |
+| `GET` | `/_admin/network/latency` | Returns current topology latency settings (`enabled`, `scale`, `default_hop_ms`) |
+| `POST` / `PATCH` | `/_admin/network/latency` | Updates live topology latency settings (for example `{"enabled": false}` for zero-latency fast runs) |
+| `POST` / `PATCH` | `/_admin/network/links/{id}` | Updates a transit link live (`up`, `latency_ms`, `jitter_ms`, `loss_pct`, `cost`) and recomputes shortest-path routes |
+| `GET` | `/_admin/network/trace` | Computes the hop-by-hop L3 route and estimated RTT (`?dst=<ip-or-host>&src=<optional-ip-or-host>`) |
 | `GET` | `/_admin/faults` | Lists all active fault injection rules |
 | `POST` | `/_admin/faults` | Adds or replaces a fault rule for a twin/device |
 | `DELETE` | `/_admin/faults` | Clears fault rules (optional `?twin=...&path_prefix=...` filters) |

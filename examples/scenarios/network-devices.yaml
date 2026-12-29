@@ -1,0 +1,238 @@
+# Simverse Network Devices Lab Scenario (Rotation Batch 4 — Juniper Junos + Arista EOS + HPE Aruba)
+#
+# Dedicated subnet: 10.10.1.0/24 (inside default SIMVERSE_DEVICE_CIDR 10.10.0.0/16)
+# Reuses the exact 20-IP pool (.10-.13, .20-.32, .40-.42).
+#
+# Unified lab credentials:
+#   SSH / HTTPS Basic Auth / eAPI : admin / simverse
+#   SNMPv1/v2c read community     : public
+
+name: network-devices
+description: Rotation Batch 4 covering three new enterprise vendors across all 20 pool slots — 7 Juniper Junos OS profiles, 6 Arista EOS profiles (CLI + Bash modes), and 7 HPE Aruba profiles (AOS-CX, AOS-Switch, ArubaOS Wireless/IAP, and ClearPass).
+reset_first: true
+prune_devices: true
+
+devices:
+  # ===========================================================================
+  # Juniper Junos OS — SRX Firewalls, MX Routers, EX/QFX Switches (.10-.13, .40-.42)
+  # ===========================================================================
+  - id: juniper-srx300
+    vendor: juniper
+    ip: 10.10.1.10
+    hostname: juniper-srx300.net.simverse
+    config:
+      profile: srx300
+      username: admin
+      password: simverse
+      community: public
+      tls:
+        appliance_cert: true
+
+  - id: juniper-srx1500
+    vendor: juniper
+    ip: 10.10.1.11
+    hostname: juniper-srx1500.net.simverse
+    config:
+      profile: srx1500
+      username: admin
+      password: simverse
+      community: public
+      tls:
+        appliance_cert: true
+
+  - id: juniper-vsrx3
+    vendor: juniper
+    ip: 10.10.1.12
+    hostname: juniper-vsrx3.net.simverse
+    config:
+      profile: vsrx3
+      username: admin
+      password: simverse
+      community: public
+
+  - id: juniper-mx204
+    vendor: juniper
+    ip: 10.10.1.13
+    hostname: juniper-mx204.net.simverse
+    config:
+      profile: mx204
+      username: admin
+      password: simverse
+      community: public
+
+  # ===========================================================================
+  # Arista EOS — Data Center Spine/Leaf, Campus, vEOS CLI & cEOS Bash (.20-.25)
+  # ===========================================================================
+  - id: arista-7050sx3
+    vendor: arista
+    ip: 10.10.1.20
+    hostname: arista-7050sx3.net.simverse
+    config:
+      profile: dcs-7050sx3-48yc8
+      username: admin
+      password: simverse
+      community: public
+      tls:
+        appliance_cert: true
+
+  - id: arista-7280cr3
+    vendor: arista
+    ip: 10.10.1.21
+    hostname: arista-7280cr3.net.simverse
+    config:
+      profile: dcs-7280cr3-32p4
+      username: admin
+      password: simverse
+      community: public
+
+  - id: arista-7060cx
+    vendor: arista
+    ip: 10.10.1.22
+    hostname: arista-7060cx.net.simverse
+    config:
+      profile: dcs-7060cx-32s
+      username: admin
+      password: simverse
+      community: public
+
+  - id: arista-720xp
+    vendor: arista
+    ip: 10.10.1.23
+    hostname: arista-720xp.net.simverse
+    config:
+      profile: dcs-720xp-48y6
+      username: admin
+      password: simverse
+      community: public
+
+  - id: arista-veos
+    vendor: arista
+    ip: 10.10.1.24
+    hostname: arista-veos.net.simverse
+    config:
+      profile: veos-lab
+      username: admin
+      password: simverse
+      community: public
+
+  - id: arista-ceos-bash
+    vendor: arista
+    ip: 10.10.1.25
+    hostname: arista-ceos-bash.net.simverse
+    config:
+      profile: ceos-lab
+      username: admin
+      password: simverse
+      community: public
+
+  # ===========================================================================
+  # HPE Aruba — ArubaOS-CX, ArubaOS-Switch, ArubaOS Wireless/IAP & ClearPass (.26-.32)
+  # ===========================================================================
+  - id: aruba-cx6300m
+    vendor: aruba
+    ip: 10.10.1.26
+    hostname: aruba-cx6300m.net.simverse
+    config:
+      profile: cx-6300m
+      username: admin
+      password: simverse
+      community: public
+      tls:
+        appliance_cert: true
+
+  - id: aruba-cx8360
+    vendor: aruba
+    ip: 10.10.1.27
+    hostname: aruba-cx8360.net.simverse
+    config:
+      profile: cx-8360
+      username: admin
+      password: simverse
+      community: public
+
+  - id: aruba-2930f
+    vendor: aruba
+    ip: 10.10.1.28
+    hostname: aruba-2930f.net.simverse
+    config:
+      profile: aos-s-2930f
+      username: admin
+      password: simverse
+      community: public
+
+  - id: aruba-5406r
+    vendor: aruba
+    ip: 10.10.1.29
+    hostname: aruba-5406r.net.simverse
+    config:
+      profile: aos-s-5406r
+      username: admin
+      password: simverse
+      community: public
+      ssh:
+        press_any_key: true
+
+  - id: aruba-mc7210
+    vendor: aruba
+    ip: 10.10.1.30
+    hostname: aruba-mc7210.net.simverse
+    config:
+      profile: mc-7210
+      username: admin
+      password: simverse
+      community: public
+
+  - id: aruba-iap515
+    vendor: aruba
+    ip: 10.10.1.31
+    hostname: aruba-iap515.net.simverse
+    config:
+      profile: iap-515
+      username: admin
+      password: simverse
+      community: public
+
+  - id: aruba-cppm
+    vendor: clearpass
+    ip: 10.10.1.32
+    hostname: aruba-cppm.net.simverse
+    config:
+      profile: cppm-c2000
+      username: admin
+      password: simverse
+      community: public
+      tls:
+        appliance_cert: true
+
+  # ===========================================================================
+  # Juniper Junos OS (continued) — MX480 Core Router & EX/QFX Switches (.40-.42)
+  # ===========================================================================
+  - id: juniper-mx480
+    vendor: juniper
+    ip: 10.10.1.40
+    hostname: juniper-mx480.net.simverse
+    config:
+      profile: mx480
+      username: admin
+      password: simverse
+      community: public
+
+  - id: juniper-ex4300
+    vendor: juniper
+    ip: 10.10.1.41
+    hostname: juniper-ex4300.net.simverse
+    config:
+      profile: ex4300
+      username: admin
+      password: simverse
+      community: public
+
+  - id: juniper-qfx5120
+    vendor: juniper
+    ip: 10.10.1.42
+    hostname: juniper-qfx5120.net.simverse
+    config:
+      profile: qfx5120
+      username: admin
+      password: simverse
+      community: public

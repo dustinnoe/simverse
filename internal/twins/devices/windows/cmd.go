@@ -140,7 +140,6 @@ func applyRedirection(st *WindowsState, cwd string, res CmdResult, redirFile str
 }
 
 func (t *Twin) execSingleLocked(ctx context.Context, st *WindowsState, user, cwd, line string) CmdResult {
-	_ = ctx
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return CmdResult{NewCWD: cwd}
@@ -158,6 +157,16 @@ func (t *Twin) execSingleLocked(ctx context.Context, st *WindowsState, user, cwd
 	// Direct PowerShell cmdlet invocation (when user's SSH shell is PowerShell or direct cmdlet call).
 	if looksLikePowerShellCmdlet(line) {
 		return t.execPowerShellLocked(st, user, cwd, line)
+	}
+
+	return t.execCmdOnlyLocked(ctx, st, user, cwd, line)
+}
+
+func (t *Twin) execCmdOnlyLocked(ctx context.Context, st *WindowsState, user, cwd, line string) CmdResult {
+	_ = ctx
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return CmdResult{NewCWD: cwd}
 	}
 
 	args := tokenizeWinArgs(line)
@@ -178,9 +187,20 @@ func (t *Twin) execSingleLocked(ctx context.Context, st *WindowsState, user, cwd
 	}
 	rest := args[1:]
 
-	// Drive switch (e.g., `C:`).
+	// Drive switch (e.g., `C:`, `D:`).
 	if len(cmd) == 2 && cmd[1] == ':' && ((cmd[0] >= 'a' && cmd[0] <= 'z') || (cmd[0] >= 'A' && cmd[0] <= 'Z')) {
-		if strings.EqualFold(cmd, "c:") {
+		wantDrive := strings.ToUpper(cmd[:1])
+		for _, v := range st.effectiveVolumes() {
+			dl := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(v.DriveLetter), `\`))
+			dl = strings.TrimSuffix(dl, ":")
+			if dl == wantDrive {
+				if len(cwd) >= 2 && strings.EqualFold(cwd[:1], wantDrive) {
+					return CmdResult{NewCWD: cwd}
+				}
+				return CmdResult{NewCWD: wantDrive + `:\`}
+			}
+		}
+		if wantDrive == "C" {
 			return CmdResult{NewCWD: cwd}
 		}
 		return CmdResult{Stderr: "The system cannot find the drive specified.", ExitCode: 1, NewCWD: cwd}
@@ -322,7 +342,13 @@ func (t *Twin) execSingleLocked(ctx context.Context, st *WindowsState, user, cwd
 		return execNetstat(st, t.ip.String(), cwd)
 
 	case "tasklist":
-		return execTasklist(st, cwd)
+		return execTasklist(st, cwd, rest)
+
+	case "netsh":
+		return execNetsh(st, cwd, rest)
+
+	case "schtasks":
+		return execSchtasks(st, cwd, rest)
 
 	case "reg":
 		return execReg(st, cwd, rest)
@@ -340,7 +366,16 @@ func (t *Twin) execSingleLocked(ctx context.Context, st *WindowsState, user, cwd
 		return execDISM(st, cwd, rest)
 
 	case "wevtutil":
-		return execWevtutil(st, cwd, rest)
+		return execWevtutil(st, cwd, rest, t.ephemeralEventsLocked(""))
+
+	case "nbtstat":
+		return execNbtstat(st, t.ip.String(), cwd, rest)
+
+	case "arp":
+		return execArp(st, t.ip.String(), cwd, rest)
+
+	case "vssadmin":
+		return execVssadmin(cwd, rest)
 
 	case "ssh":
 		if !st.SSH.Installed {
@@ -954,33 +989,98 @@ func execCertutil(st *WindowsState, cwd string, args []string) CmdResult {
 }
 
 func execSysteminfo(st *WindowsState, ipStr, cwd string) CmdResult {
+	hw := st.effectiveHardware()
+	bootTime := st.effectiveBootTime()
+	ifaces := st.effectiveInterfaces(ipStr)
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "Host Name:                 %s\r\n", st.ComputerName)
 	fmt.Fprintf(&b, "OS Name:                   Microsoft %s\r\n", st.OS.ProductName)
 	fmt.Fprintf(&b, "OS Version:                %d.%d.%d N/A Build %d\r\n", st.OS.MajorVersion, st.OS.MinorVersion, st.OS.BuildNumber, st.OS.BuildNumber)
 	fmt.Fprintf(&b, "OS Manufacturer:           Microsoft Corporation\r\n")
 	fmt.Fprintf(&b, "Registered Owner:          %s\r\n", st.RegisteredOwner)
+	fmt.Fprintf(&b, "System Boot Time:          %s\r\n", bootTime.UTC().Format("1/2/2006, 3:04:05 PM"))
+	fmt.Fprintf(&b, "System Manufacturer:       %s\r\n", hw.Manufacturer)
+	fmt.Fprintf(&b, "System Model:              %s\r\n", hw.Model)
 	fmt.Fprintf(&b, "System Type:               %s-based PC\r\n", st.OS.Architecture)
+	fmt.Fprintf(&b, "Processor(s):              %d Processor(s) Installed.\r\n", max(1, hw.Sockets))
+	fmt.Fprintf(&b, "                           [01]: %s\r\n", hw.CPUModel)
+	fmt.Fprintf(&b, "BIOS Version:              %s %s, %s\r\n", hw.BIOSVendor, hw.BIOSVersion, hw.BIOSDate)
 	fmt.Fprintf(&b, "Windows Directory:         C:\\Windows\r\n")
 	fmt.Fprintf(&b, "System Directory:          C:\\Windows\\system32\r\n")
+	fmt.Fprintf(&b, "Total Physical Memory:     %d MB\r\n", hw.MemoryMB)
 	fmt.Fprintf(&b, "Domain:                    %s\r\n", st.Domain)
 	fmt.Fprintf(&b, "Hotfix(s):                 %d Hotfix(s) Installed.\r\n", len(st.Hotfixes))
 	for i, hf := range st.Hotfixes {
 		fmt.Fprintf(&b, "                           [%02d]: %s\r\n", i+1, hf.KB)
 	}
-	fmt.Fprintf(&b, "Network Card(s):           1 NIC(s) Installed.\r\n")
-	fmt.Fprintf(&b, "                           [01]: Simverse Virtual Ethernet Adapter\r\n")
-	fmt.Fprintf(&b, "                                 IP address(es)\r\n")
-	fmt.Fprintf(&b, "                                 [01]: %s", ipStr)
-	return CmdResult{Stdout: b.String(), NewCWD: cwd}
+	fmt.Fprintf(&b, "Network Card(s):           %d NIC(s) Installed.\r\n", len(ifaces))
+	for i, nic := range ifaces {
+		var ips []string
+		for _, a := range nic.Addresses {
+			if ipAddr, _, _, ok := parseWinCIDR(a); ok {
+				ips = append(ips, ipAddr)
+			}
+		}
+		if len(ips) == 0 && ipStr != "" {
+			ips = []string{ipStr}
+		}
+		fmt.Fprintf(&b, "                           [%02d]: %s\r\n", i+1, nic.Description)
+		fmt.Fprintf(&b, "                                 Connection Name: %s\r\n", nic.Name)
+		fmt.Fprintf(&b, "                                 IP address(es)\r\n")
+		for j, addr := range ips {
+			fmt.Fprintf(&b, "                                 [%02d]: %s\r\n", j+1, addr)
+		}
+	}
+	return CmdResult{Stdout: strings.TrimRight(b.String(), "\r\n"), NewCWD: cwd}
 }
 
-func execIPConfig(st *WindowsState, ipStr, cwd string, _ []string) CmdResult {
-	out := fmt.Sprintf(
-		"Windows IP Configuration\r\n\r\n   Host Name . . . . . . . . . . . . : %s\r\n   Primary Dns Suffix  . . . . . . . : %s\r\n\r\nEthernet adapter Ethernet0:\r\n\r\n   IPv4 Address. . . . . . . . . . . : %s\r\n   Subnet Mask . . . . . . . . . . . : 255.255.0.0",
-		st.ComputerName, st.DNSDomain, ipStr,
-	)
-	return CmdResult{Stdout: out, NewCWD: cwd}
+func execIPConfig(st *WindowsState, ipStr, cwd string, args []string) CmdResult {
+	for _, a := range args {
+		if strings.EqualFold(strings.TrimSpace(a), "/displaydns") {
+			host := strings.ToLower(st.ComputerName)
+			fqdn := host
+			if st.DNSDomain != "" {
+				fqdn += "." + strings.ToLower(st.DNSDomain)
+			}
+			out := fmt.Sprintf("Windows IP Configuration\r\n\r\n    %s\r\n    ----------------------------------------\r\n    Record Name . . . . . : %s\r\n    Record Type . . . . . : 1\r\n    Time To Live  . . . . : 86400\r\n    Data Length . . . . . : 4\r\n    Section . . . . . . . : Answer\r\n    A (Host) Record . . . : %s",
+				fqdn, fqdn, ipStr)
+			return CmdResult{Stdout: out, NewCWD: cwd}
+		}
+	}
+	ifaces := st.effectiveInterfaces(ipStr)
+	dnsCfg := st.effectiveDNS()
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Windows IP Configuration\r\n\r\n")
+	fmt.Fprintf(&b, "   Host Name . . . . . . . . . . . . : %s\r\n", st.ComputerName)
+	fmt.Fprintf(&b, "   Primary Dns Suffix  . . . . . . . : %s\r\n", st.DNSDomain)
+	for _, nic := range ifaces {
+		var v4IP, v4Mask string
+		for _, a := range nic.Addresses {
+			if ipAddr, mask, isV6, ok := parseWinCIDR(a); ok && !isV6 {
+				v4IP, v4Mask = ipAddr, mask
+				break
+			}
+		}
+		if v4IP == "" {
+			v4IP, v4Mask = ipStr, "255.255.0.0"
+		}
+		fmt.Fprintf(&b, "\r\nEthernet adapter %s:\r\n\r\n", nic.Name)
+		fmt.Fprintf(&b, "   Description . . . . . . . . . . . : %s\r\n", nic.Description)
+		if nic.MAC != "" {
+			fmt.Fprintf(&b, "   Physical Address. . . . . . . . . : %s\r\n", strings.ReplaceAll(nic.MAC, ":", "-"))
+		}
+		fmt.Fprintf(&b, "   IPv4 Address. . . . . . . . . . . : %s\r\n", v4IP)
+		fmt.Fprintf(&b, "   Subnet Mask . . . . . . . . . . . : %s\r\n", v4Mask)
+		if len(dnsCfg.Nameservers) > 0 {
+			fmt.Fprintf(&b, "   DNS Servers . . . . . . . . . . . : %s\r\n", dnsCfg.Nameservers[0])
+			for _, ns := range dnsCfg.Nameservers[1:] {
+				fmt.Fprintf(&b, "                                       %s\r\n", ns)
+			}
+		}
+	}
+	return CmdResult{Stdout: strings.TrimRight(b.String(), "\r\n"), NewCWD: cwd}
 }
 
 func execNetstat(st *WindowsState, ipStr, cwd string) CmdResult {
@@ -1004,15 +1104,225 @@ func execNetstat(st *WindowsState, ipStr, cwd string) CmdResult {
 	if st.WMI.Enabled {
 		fmt.Fprintf(&b, "  TCP    %s:49152        0.0.0.0:0              LISTENING       892\r\n", ipStr)
 	}
+	for _, lp := range st.ListeningPorts {
+		proto := strings.ToUpper(strings.TrimSpace(lp.Proto))
+		if proto == "" {
+			proto = "TCP"
+		}
+		addr := lp.Addr
+		if addr == "" {
+			addr = "0.0.0.0"
+		}
+		pid := lp.PID
+		if pid == 0 {
+			pid = 4
+		}
+		if proto == "UDP" {
+			fmt.Fprintf(&b, "  UDP    %-22s *:*                                    %d\r\n", fmt.Sprintf("%s:%d", addr, lp.Port), pid)
+		} else {
+			fmt.Fprintf(&b, "  TCP    %-22s 0.0.0.0:0              LISTENING       %d\r\n", fmt.Sprintf("%s:%d", addr, lp.Port), pid)
+		}
+	}
 	return CmdResult{Stdout: strings.TrimRight(b.String(), "\r\n"), NewCWD: cwd}
 }
 
-func execTasklist(st *WindowsState, cwd string) CmdResult {
+func execTasklist(st *WindowsState, cwd string, args []string) CmdResult {
+	csvMode := false
+	svcMode := false
+	for i := 0; i < len(args); i++ {
+		low := strings.ToLower(args[i])
+		if low == "/fo" && i+1 < len(args) && strings.EqualFold(args[i+1], "csv") {
+			csvMode = true
+			i++
+		} else if low == "/svc" {
+			svcMode = true
+		}
+	}
+
 	var b strings.Builder
+	if csvMode {
+		if svcMode {
+			b.WriteString("\"Image Name\",\"PID\",\"Services\"\r\n")
+			for _, p := range st.Processes {
+				svc := p.Service
+				if svc == "" {
+					svc = "N/A"
+				}
+				fmt.Fprintf(&b, "\"%s\",\"%d\",\"%s\"\r\n", p.Name, p.PID, svc)
+			}
+		} else {
+			b.WriteString("\"Image Name\",\"PID\",\"Session Name\",\"Session#\",\"Mem Usage\"\r\n")
+			for _, p := range st.Processes {
+				fmt.Fprintf(&b, "\"%s\",\"%d\",\"%s\",\"0\",\"%d K\"\r\n", p.Name, p.PID, p.Session, p.MemKB)
+			}
+		}
+		return CmdResult{Stdout: strings.TrimRight(b.String(), "\r\n"), NewCWD: cwd}
+	}
+
 	b.WriteString("Image Name                     PID Session Name        Mem Usage\r\n")
 	b.WriteString("========================= ======== ================ ============\r\n")
 	for _, p := range st.Processes {
 		fmt.Fprintf(&b, "%-25s %8d %-16s %9d K\r\n", p.Name, p.PID, p.Session, p.MemKB)
+	}
+	return CmdResult{Stdout: strings.TrimRight(b.String(), "\r\n"), NewCWD: cwd}
+}
+
+func execNetsh(st *WindowsState, cwd string, args []string) CmdResult {
+	joined := strings.ToLower(strings.Join(args, " "))
+	if strings.Contains(joined, "advfirewall") {
+		fw := st.effectiveFirewall()
+		enabled := fw.Enabled != nil && *fw.Enabled
+		policy := "BlockInbound,AllowOutbound"
+		state := "ON"
+		if !enabled {
+			policy = "AllowInbound,AllowOutbound"
+			state = "OFF"
+		}
+		if strings.Contains(joined, "firewallpolicy") || strings.Contains(joined, "allprofiles") {
+			out := strings.Join([]string{
+				"Domain Profile Settings:",
+				"----------------------------------------------------------------------",
+				"State                                 " + state,
+				"Firewall Policy                       " + policy,
+				"",
+				"Private Profile Settings:",
+				"----------------------------------------------------------------------",
+				"State                                 " + state,
+				"Firewall Policy                       " + policy,
+				"",
+				"Public Profile Settings:",
+				"----------------------------------------------------------------------",
+				"State                                 " + state,
+				"Firewall Policy                       " + policy,
+				"Ok.",
+			}, "\r\n")
+			return CmdResult{Stdout: out, NewCWD: cwd}
+		}
+		if strings.Contains(joined, "firewall") && strings.Contains(joined, "show") && strings.Contains(joined, "rule") {
+			return CmdResult{Stdout: buildNetshFirewallRules(st), NewCWD: cwd}
+		}
+		return CmdResult{Stdout: "Ok.", NewCWD: cwd}
+	}
+	return CmdResult{Stdout: "Ok.", NewCWD: cwd}
+}
+
+func buildNetshFirewallRules(st *WindowsState) string {
+	type fwRule struct {
+		name  string
+		proto string
+		port  string
+	}
+	rules := []fwRule{
+		{"File and Printer Sharing (SMB-In)", "TCP", "445"},
+		{"Windows Management Instrumentation (WMI-In)", "TCP", "135"},
+	}
+	if st.WinRM.Enabled && st.WinRM.EnableHTTP {
+		rules = append(rules, fwRule{"Windows Remote Management (HTTP-In)", "TCP", "5985"})
+	}
+	if st.WinRM.Enabled && st.WinRM.EnableHTTPS {
+		rules = append(rules, fwRule{"Windows Remote Management (HTTPS-In)", "TCP", "5986"})
+	}
+	if st.SSH.Installed && st.SSH.Running {
+		rules = append(rules, fwRule{"OpenSSH SSH Server (sshd)", "TCP", "22"})
+	}
+	for _, lp := range st.ListeningPorts {
+		proto := strings.ToUpper(strings.TrimSpace(lp.Proto))
+		if proto == "" {
+			proto = "TCP"
+		}
+		rules = append(rules, fwRule{
+			name:  fmt.Sprintf("Custom Inbound %s %d", proto, lp.Port),
+			proto: proto,
+			port:  fmt.Sprintf("%d", lp.Port),
+		})
+	}
+	var b strings.Builder
+	for _, r := range rules {
+		fmt.Fprintf(&b, "\r\nRule Name:                            %s\r\n----------------------------------------------------------------------\r\nEnabled:                              Yes\r\nDirection:                            In\r\nProfiles:                             Domain,Private,Public\r\nGrouping:                             \r\nLocalIP:                              Any\r\nRemoteIP:                             Any\r\nProtocol:                             %s\r\nLocalPort:                            %s\r\nRemotePort:                           Any\r\nEdge traversal:                       No\r\nAction:                               Allow\r\n",
+			r.name, r.proto, r.port)
+	}
+	b.WriteString("Ok.")
+	return strings.TrimLeft(b.String(), "\r\n")
+}
+
+func execNbtstat(st *WindowsState, ipStr, cwd string, args []string) CmdResult {
+	flag := "-n"
+	if len(args) > 0 {
+		flag = args[0]
+	}
+	ifaces := st.effectiveInterfaces(ipStr)
+	nicName := "Ethernet0"
+	if len(ifaces) > 0 && ifaces[0].Name != "" {
+		nicName = ifaces[0].Name
+	}
+	hdr := fmt.Sprintf("\r\n%s:\r\nNode IpAddress: [%s] Scope Id: []\r\n\r\n", nicName, ipStr)
+	switch flag {
+	case "-n", "-N":
+		return CmdResult{
+			Stdout: hdr + fmt.Sprintf("                NetBIOS Local Name Table\r\n\r\n       Name               Type         Status\r\n    ---------------------------------------------\r\n    %-15s<00>  UNIQUE      Registered\r\n    %-15s<00>  GROUP       Registered\r\n    %-15s<20>  UNIQUE      Registered",
+				st.ComputerName, st.Domain, st.ComputerName),
+			NewCWD: cwd,
+		}
+	case "-c", "-C":
+		return CmdResult{Stdout: hdr + "    No names in cache", NewCWD: cwd}
+	case "-S", "-s":
+		return CmdResult{Stdout: hdr + "    No connections", NewCWD: cwd}
+	default:
+		return CmdResult{Stdout: hdr + "    No connections", NewCWD: cwd}
+	}
+}
+
+func execArp(st *WindowsState, ipStr, cwd string, _ []string) CmdResult {
+	_ = st
+	gw := deriveDefaultGateway(ipStr)
+	var b strings.Builder
+	fmt.Fprintf(&b, "\r\nInterface: %s --- 0x1\r\n  Internet Address      Physical Address      Type\r\n", ipStr)
+	if gw != "" {
+		fmt.Fprintf(&b, "  %-21s 00-50-56-c0-00-01     dynamic\r\n", gw)
+	}
+	fmt.Fprintf(&b, "  224.0.0.22            01-00-5e-00-00-16     static\r\n  255.255.255.255       ff-ff-ff-ff-ff-ff     static")
+	return CmdResult{Stdout: b.String(), NewCWD: cwd}
+}
+
+func execVssadmin(cwd string, _ []string) CmdResult {
+	return CmdResult{
+		Stdout: "vssadmin 1.1 - Volume Shadow Copy Service administrative command-line tool\r\n(C) Copyright 2001-2013 Microsoft Corp.\r\n\r\nNo items found that satisfy the query.",
+		NewCWD: cwd,
+	}
+}
+
+func execSchtasks(st *WindowsState, cwd string, args []string) CmdResult {
+	joined := strings.ToLower(strings.Join(args, " "))
+	if strings.Contains(joined, "/xml") {
+		var b strings.Builder
+		b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Tasks>\r\n")
+		for _, task := range st.ScheduledTasks {
+			author := task.Author
+			if author == "" {
+				author = `NT AUTHORITY\SYSTEM`
+			}
+			runAs := task.RunAs
+			if runAs == "" {
+				runAs = `NT AUTHORITY\SYSTEM`
+			}
+			execCmd := task.Execute
+			if execCmd == "" {
+				execCmd = `C:\Windows\System32\cmd.exe`
+			}
+			fmt.Fprintf(&b, "<!-- %s -->\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <RegistrationInfo><Author>%s</Author></RegistrationInfo>\r\n  <Principals><Principal id=\"Author\"><UserId>%s</UserId></Principal></Principals>\r\n  <Actions Context=\"Author\"><Exec><Command>%s</Command><Arguments>%s</Arguments></Exec></Actions>\r\n</Task>\r\n",
+				task.TaskName, author, runAs, execCmd, task.Args)
+		}
+		b.WriteString("</Tasks>")
+		return CmdResult{Stdout: b.String(), NewCWD: cwd}
+	}
+	var b strings.Builder
+	b.WriteString("TaskName                                 Next Run Time          Status\r\n======================================== ====================== ===============\r\n")
+	for _, task := range st.ScheduledTasks {
+		state := task.State
+		if state == "" {
+			state = "Ready"
+		}
+		fmt.Fprintf(&b, "%-40s N/A                    %s\r\n", task.TaskName, state)
 	}
 	return CmdResult{Stdout: strings.TrimRight(b.String(), "\r\n"), NewCWD: cwd}
 }
@@ -1238,13 +1548,30 @@ func execNet(st *WindowsState, cwd string, args []string) CmdResult {
 		b.WriteString("IPC$                                         Remote IPC\r\n")
 		if st.SMB.AutoShareWks {
 			b.WriteString("ADMIN$       C:\\Windows                      Remote Admin\r\n")
-			b.WriteString("C$           C:\\                             Default share\r\n")
+			seenDrives := make(map[string]bool)
+			for _, v := range st.effectiveVolumes() {
+				if v.DriveType != 0 && v.DriveType != 3 {
+					continue
+				}
+				dl := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(v.DriveLetter), `\`))
+				dl = strings.TrimSuffix(dl, ":")
+				if len(dl) == 1 && !seenDrives[dl] {
+					seenDrives[dl] = true
+					fmt.Fprintf(&b, "%-12s %-31s Default share\r\n", dl+"$", dl+`:\`)
+				}
+			}
+			if !seenDrives["C"] {
+				b.WriteString("C$           C:\\                             Default share\r\n")
+			}
 		}
 		for _, sh := range st.SMB.Shares {
 			fmt.Fprintf(&b, "%-12s %-31s %s\r\n", sh.Name, sh.Path, sh.Comment)
 		}
 		b.WriteString("The command completed successfully.")
 		return CmdResult{Stdout: b.String(), NewCWD: cwd}
+
+	case "session", "sessions":
+		return CmdResult{Stdout: "There are no entries in the list.", NewCWD: cwd}
 
 	case "accounts":
 		pp := st.PasswordPolicy
@@ -1337,9 +1664,11 @@ func execDISM(st *WindowsState, cwd string, args []string) CmdResult {
 	return CmdResult{Stdout: b.String(), NewCWD: cwd}
 }
 
-func execWevtutil(st *WindowsState, cwd string, args []string) CmdResult {
+func execWevtutil(st *WindowsState, cwd string, args []string, extra []EventLogEntry) CmdResult {
 	channel := ""
 	xmlFmt := false
+	filterEventID := -1
+	reEventIDFilter := regexp.MustCompile(`(?i)EventID\s*=\s*(\d+)`)
 	for i := 0; i < len(args); i++ {
 		low := strings.ToLower(args[i])
 		if (low == "qe" || low == "query-events") && i+1 < len(args) {
@@ -1347,18 +1676,32 @@ func execWevtutil(st *WindowsState, cwd string, args []string) CmdResult {
 			i++
 		} else if low == "/f:xml" || low == "-f:xml" {
 			xmlFmt = true
+		} else if strings.HasPrefix(low, "/q:") || strings.HasPrefix(low, "-q:") {
+			if m := reEventIDFilter.FindStringSubmatch(args[i]); len(m) == 2 {
+				var id int
+				if _, err := fmt.Sscanf(m[1], "%d", &id); err == nil {
+					filterEventID = id
+				}
+			}
 		}
 	}
 
 	var matched []EventLogEntry
-	for _, ev := range st.EventLogs {
-		if channel != "" && !strings.EqualFold(ev.Channel, channel) {
-			continue
+	appendMatching := func(list []EventLogEntry) {
+		for _, ev := range list {
+			if channel != "" && !strings.EqualFold(ev.Channel, channel) {
+				continue
+			}
+			if filterEventID >= 0 && int(ev.EventID) != filterEventID {
+				continue
+			}
+			matched = append(matched, ev)
 		}
-		matched = append(matched, ev)
 	}
+	appendMatching(st.EventLogs)
+	appendMatching(extra)
 	// Synthesize Setup servicing records if none were logged yet for that channel.
-	if len(matched) == 0 && strings.EqualFold(channel, "Setup") {
+	if len(matched) == 0 && strings.EqualFold(channel, "Setup") && (filterEventID < 0 || filterEventID == 2) {
 		for i, hf := range st.Hotfixes {
 			matched = append(matched, EventLogEntry{
 				RecordID:  uint64(i + 1),
@@ -1390,7 +1733,8 @@ func (t *Twin) execPowerShellLocked(st *WindowsState, user, cwd, script string) 
 	if script == "" {
 		return CmdResult{NewCWD: cwd}
 	}
-	// Strip wrapping quotes if passed via -Command "..."
+	// Strip trailing semicolons and wrapping quotes if passed via -Command "..."
+	script = strings.TrimRight(script, "; ")
 	if len(script) >= 2 && ((script[0] == '"' && script[len(script)-1] == '"') || (script[0] == '\'' && script[len(script)-1] == '\'')) {
 		script = strings.TrimSpace(script[1 : len(script)-1])
 	}
@@ -1406,6 +1750,38 @@ func (t *Twin) execPowerShellLocked(st *WindowsState, user, cwd, script string) 
 	lowScript := strings.ToLower(script)
 	if strings.Contains(lowScript, "$psversiontable") {
 		return execPSVersionTable(st, cwd, lowScript)
+	}
+
+	// Handle Nessus Log4j JAR/WAR/EAR archive scanner script.
+	if strings.Contains(lowScript, "$rxp_log4j") ||
+		(strings.Contains(lowScript, "jndilookup.class") && strings.Contains(lowScript, "num_jars_found")) {
+		return execPSLog4jScan(st, cwd, script)
+	}
+
+	// Handle Nessus Spring JAR scanner script.
+	if strings.Contains(lowScript, `spring.*\.jar`) ||
+		(strings.Contains(lowScript, "spring") && strings.Contains(lowScript, "zipfile") && strings.Contains(lowScript, ".jar")) {
+		return execPSSpringScan(st, cwd, script)
+	}
+
+	// Handle Nessus ADSI local group membership enumeration script.
+	if strings.Contains(lowScript, "get-localgroup") && strings.Contains(lowScript, "[adsi]") {
+		return execPSLocalGroupMembers(st, cwd)
+	}
+
+	// Handle Secure Boot UEFI db probe (`Get-SecureBootUEFI db`).
+	if strings.Contains(lowScript, "get-securebootuefi") {
+		return CmdResult{Stdout: psBool(st.effectiveSecureBoot()), NewCWD: cwd}
+	}
+
+	// Handle Nessus Azure AD / Entra ID join info script (`NetGetAadJoinInformation` + `Out-File`).
+	if strings.Contains(lowScript, "netgetaadjoininformation") || strings.Contains(lowScript, "nessus_azure_ad_join") {
+		return execPSAzureADJoin(st, cwd, script)
+	}
+
+	// Handle Nessus batched cloud IMDS probe (`nessus_cmd_<b64>_start` / `169.254.169.254`).
+	if strings.Contains(lowScript, "nessus_cmd_") && strings.Contains(lowScript, "169.254.169.254") {
+		return execPSCloudIMDSProbe(st, cwd, script)
 	}
 
 	// Handle recursive regex-filtered PowerShell directory search scripts (`$fileInclude`/`$pathInclude`).
@@ -1437,6 +1813,16 @@ func (t *Twin) execPowerShellLocked(st *WindowsState, user, cwd, script string) 
 		}
 		cmd := strings.ToLower(args[0])
 		switch cmd {
+		case "where-object", "where", "?":
+			if len(objects) > 0 {
+				objects = filterPSObjects(objects, stage)
+				if len(objects) == 0 {
+					res.Stdout = ""
+				} else {
+					res.Stdout = formatPSList(objects, selectedFields)
+				}
+			}
+
 		case "select-string", "sls":
 			pattern := extractPSArg(args[1:], "-pattern", 0)
 			var hits []string
@@ -1632,6 +2018,370 @@ func execPSCustomSeek(st *WindowsState, cwd, script string) CmdResult {
 	}
 	sort.Strings(hits)
 	return CmdResult{Stdout: strings.Join(hits, "\r\n"), NewCWD: cwd}
+}
+
+func execPSLog4jScan(st *WindowsState, cwd, script string) CmdResult {
+	var roots []string
+	rePathClause := regexp.MustCompile(`(?i)-Path\s+([^|;]+)`)
+	if m := rePathClause.FindStringSubmatch(script); len(m) == 2 {
+		reQuoted := regexp.MustCompile(`'([^']+)'|"([^"]+)"`)
+		for _, qm := range reQuoted.FindAllStringSubmatch(m[1], -1) {
+			p := qm[1]
+			if p == "" {
+				p = qm[2]
+			}
+			p = strings.TrimSpace(strings.TrimSuffix(p, "*"))
+			if p != "" {
+				roots = append(roots, p)
+			}
+		}
+	}
+	if len(roots) == 0 {
+		for _, v := range st.effectiveVolumes() {
+			dl := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(v.DriveLetter), `\`))
+			if !strings.HasSuffix(dl, ":") {
+				dl += ":"
+			}
+			roots = append(roots, dl+`\`)
+		}
+	}
+
+	seen := make(map[string]bool)
+	var jars []*VFSNode
+	for _, root := range roots {
+		rootDisp, _ := ResolveWinPath(cwd, root)
+		for _, pat := range []string{"*.jar", "*.war", "*.ear"} {
+			for _, n := range st.WalkFiles(rootDisp, pat, true, true) {
+				low := strings.ToLower(n.Path)
+				if !seen[low] {
+					seen[low] = true
+					jars = append(jars, n)
+				}
+			}
+		}
+	}
+	sort.Slice(jars, func(i, j int) bool { return strings.ToLower(jars[i].Path) < strings.ToLower(jars[j].Path) })
+
+	reLog4j := regexp.MustCompile(`(?i)(?:\\|/|^)(log4j-?(?:core-?)?(\d[.\d]+)?(?:-?((?:rc|alpha|beta)-?\d*))?\.jar)$`)
+
+	var lines []string
+	lines = append(lines, fmt.Sprintf("num_jars_found:%d", len(jars)))
+
+	for idx, n := range jars {
+		if (idx+1)%100 == 0 {
+			lines = append(lines, fmt.Sprintf("# jars processed marker: %d of %d", idx+1, len(jars)))
+		}
+		fileMatch := reLog4j.MatchString(n.Path)
+		raw := n.NodeBytes()
+		jdlc, jmsa, jdbc := "Not Found", "Not Found", "Not Found"
+		type nestedHit struct {
+			entry, jdlc, jmsa, jdbc string
+		}
+		var nested []nestedHit
+
+		if zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw))); err == nil {
+			for _, f := range zr.File {
+				lowEntry := strings.ToLower(f.Name)
+				if strings.HasSuffix(lowEntry, "jndilookup.class") {
+					jdlc = "Found"
+				}
+				if strings.HasSuffix(lowEntry, "jmsappender.class") {
+					jmsa = "Found"
+				}
+				if strings.HasSuffix(lowEntry, "jdbcappender.class") {
+					jdbc = "Found"
+				}
+				if reLog4j.MatchString(f.Name) {
+					njdlc, njmsa, njdbc := "Not Found", "Not Found", "Not Found"
+					if rc, oErr := f.Open(); oErr == nil {
+						nestedBytes, _ := io.ReadAll(io.LimitReader(rc, 4<<20))
+						_ = rc.Close()
+						if nzr, nErr := zip.NewReader(bytes.NewReader(nestedBytes), int64(len(nestedBytes))); nErr == nil {
+							for _, nf := range nzr.File {
+								nl := strings.ToLower(nf.Name)
+								if strings.HasSuffix(nl, "jndilookup.class") {
+									njdlc = "Found"
+								}
+								if strings.HasSuffix(nl, "jmsappender.class") {
+									njmsa = "Found"
+								}
+								if strings.HasSuffix(nl, "jdbcappender.class") {
+									njdbc = "Found"
+								}
+							}
+						} else {
+							njdlc, njmsa, njdbc = "Unknown", "Unknown", "Unknown"
+						}
+					}
+					nested = append(nested, nestedHit{entry: f.Name, jdlc: njdlc, jmsa: njmsa, jdbc: njdbc})
+				}
+			}
+		} else {
+			jdlc, jmsa, jdbc = "Unknown", "Unknown", "Unknown"
+		}
+
+		if fileMatch {
+			lines = append(lines, fmt.Sprintf("f|%s|%s|%s|%s", n.Path, jdlc, jmsa, jdbc))
+		}
+		for _, nh := range nested {
+			lines = append(lines, fmt.Sprintf("d|%s|%s|%s|%s|%s", n.Path, nh.entry, nh.jdlc, nh.jmsa, nh.jdbc))
+		}
+	}
+
+	lines = append(lines, fmt.Sprintf("# jars processed marker: %d of %d", len(jars), len(jars)))
+	lines = append(lines, fmt.Sprintf("num_jars_found:%d", len(jars)))
+	return CmdResult{Stdout: strings.Join(lines, "\r\n"), NewCWD: cwd}
+}
+
+func execPSSpringScan(st *WindowsState, cwd, _ string) CmdResult {
+	reSpring := regexp.MustCompile(`(?i)spring.*\.jar`)
+	seen := make(map[string]bool)
+	var hits []string
+	for _, v := range st.effectiveVolumes() {
+		dl := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(v.DriveLetter), `\`))
+		if !strings.HasSuffix(dl, ":") {
+			dl += ":"
+		}
+		for _, n := range st.WalkFiles(dl+`\`, "*.jar", true, true) {
+			low := strings.ToLower(n.Path)
+			if seen[low] {
+				continue
+			}
+			seen[low] = true
+			if reSpring.MatchString(BaseWinName(n.Path)) {
+				hits = append(hits, n.Path)
+				continue
+			}
+			raw := n.NodeBytes()
+			if zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw))); err == nil {
+				for _, f := range zr.File {
+					if reSpring.MatchString(f.Name) {
+						hits = append(hits, n.Path+":"+f.Name)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(hits)
+	return CmdResult{Stdout: strings.Join(hits, "\r\n"), NewCWD: cwd}
+}
+
+func execPSLocalGroupMembers(st *WindowsState, cwd string) CmdResult {
+	type grpInfo struct {
+		name string
+		sid  string
+	}
+	groups := []grpInfo{
+		{"Administrators", "S-1-5-32-544"},
+		{"Users", "S-1-5-32-545"},
+		{"Guests", "S-1-5-32-546"},
+		{"Remote Management Users", "S-1-5-32-580"},
+	}
+	seen := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		seen[strings.ToLower(g.name)] = true
+	}
+	customRID := 1000
+	for _, u := range st.Users {
+		for _, g := range u.Groups {
+			lg := strings.ToLower(g)
+			if !seen[lg] {
+				seen[lg] = true
+				customRID++
+				groups = append(groups, grpInfo{name: g, sid: fmt.Sprintf("%s-%d", st.MachineSID, customRID)})
+			}
+		}
+	}
+
+	var lines []string
+	for _, g := range groups {
+		lines = append(lines, fmt.Sprintf("%s|%s", g.sid, g.name))
+		for _, u := range st.Users {
+			for _, ug := range u.Groups {
+				if strings.EqualFold(ug, g.name) {
+					userSID := fmt.Sprintf("%s-%d", st.MachineSID, u.RID)
+					lines = append(lines, fmt.Sprintf(" %s|%s\\%s|User|Local", userSID, st.ComputerName, u.Username))
+					break
+				}
+			}
+		}
+	}
+	return CmdResult{Stdout: strings.Join(lines, "\r\n"), NewCWD: cwd}
+}
+
+func execPSAzureADJoin(st *WindowsState, cwd, script string) CmdResult {
+	adDomain := ""
+	if !strings.EqualFold(st.Domain, "WORKGROUP") {
+		adDomain = st.Domain
+	}
+	payload := map[string]string{
+		"joinType":             "",
+		"aadTenantId":          "",
+		"aadTenantDisplayName": "",
+		"aadIdpDomain":         "",
+		"aadDeviceId":          "",
+		"joiningUserUpn":       "",
+		"adDomain":             adDomain,
+	}
+	rawJSON, _ := json.Marshal(payload)
+	text := string(rawJSON) + "\r\n"
+
+	reOutPath := regexp.MustCompile(`(?i)-FilePath\s+([^\r\n;|]+)`)
+	if m := reOutPath.FindStringSubmatch(script); len(m) == 2 {
+		p := strings.TrimSpace(m[1])
+		p = strings.ReplaceAll(p, "$env:SystemRoot", `C:\Windows`)
+		p = strings.ReplaceAll(p, "$env:systemroot", `C:\Windows`)
+		p = strings.ReplaceAll(p, "$env:WINDIR", `C:\Windows`)
+		p = strings.ReplaceAll(p, "'", "")
+		p = strings.ReplaceAll(p, `"`, "")
+		p = strings.TrimSpace(p)
+		if p != "" {
+			disp, _ := ResolveWinPath(cwd, p)
+			// Out-File -Encoding Unicode writes UTF-16LE with BOM (0xFF 0xFE).
+			utf16Data := append([]byte{0xFF, 0xFE}, utf16LEBytes(text)...)
+			st.PutFile(disp, utf16Data)
+			return CmdResult{NewCWD: cwd}
+		}
+	}
+	return CmdResult{Stdout: strings.TrimRight(text, "\r\n"), NewCWD: cwd}
+}
+
+func execPSCloudIMDSProbe(st *WindowsState, cwd, script string) CmdResult {
+	hw := st.effectiveHardware()
+	isEC2 := strings.EqualFold(hw.Preset, "aws_ec2")
+	reBlock := regexp.MustCompile(`(?is)echo\s+(nessus_cmd_[A-Za-z0-9+/=]+_start)\s*;\s*(.*?)\s*;\s*echo\s+(nessus_cmd_[A-Za-z0-9+/=]+_stop)`)
+	matches := reBlock.FindAllStringSubmatch(script, -1)
+	if len(matches) == 0 {
+		return CmdResult{NewCWD: cwd}
+	}
+	var lines []string
+	for _, m := range matches {
+		startMarker := m[1]
+		body := strings.TrimSpace(m[2])
+		stopMarker := m[3]
+		lowBody := strings.ToLower(body)
+		lines = append(lines, startMarker)
+		switch {
+		case strings.Contains(lowBody, "get-help") && strings.Contains(lowBody, "invoke-restmethod"):
+			lines = append(lines, "NAME\r\n    Invoke-RestMethod\r\n\r\nSYNOPSIS\r\n    Sends an HTTP or HTTPS request to a RESTful web service.")
+		case isEC2 && strings.Contains(lowBody, "/latest/api/token"):
+			lines = append(lines, "AQAEAA-simverse-ec2-imds-v2-token")
+		case isEC2 && strings.Contains(lowBody, "/latest/meta-data/instance-id"):
+			lines = append(lines, "i-0"+strings.ToLower(strings.ReplaceAll(hw.SerialNumber, "-", ""))[:min(16, len(strings.ReplaceAll(hw.SerialNumber, "-", "")))])
+		case isEC2 && strings.Contains(lowBody, "/latest/dynamic/instance-identity/document"):
+			lines = append(lines, fmt.Sprintf(`{"region":"us-east-1","availabilityZone":"us-east-1a","instanceType":"m5.large","architecture":"x86_64","privateIp":"%s"}`, st.IP))
+		default:
+			lines = append(lines, "Invoke-RestMethod : Unable to connect to the remote server")
+		}
+		lines = append(lines, stopMarker)
+	}
+	return CmdResult{Stdout: strings.Join(lines, "\r\n"), NewCWD: cwd}
+}
+
+func filterPSObjects(objects []map[string]any, stage string) []map[string]any {
+	// Strip leading cmdlet name (`Where-Object`, `Where`, `?`).
+	trimmed := strings.TrimSpace(stage)
+	sp := strings.IndexAny(trimmed, " \t{")
+	if sp < 0 {
+		return objects
+	}
+	expr := strings.TrimSpace(trimmed[sp:])
+	if strings.HasPrefix(expr, "{") && strings.HasSuffix(expr, "}") {
+		expr = strings.TrimSpace(expr[1 : len(expr)-1])
+	} else {
+		// Simplified syntax: `Where-Object Property -NotLike "*val*"`
+		parts := tokenizeWinArgs(expr)
+		if len(parts) >= 3 {
+			expr = fmt.Sprintf("$_.%s %s '%s'", parts[0], parts[1], parts[2])
+		}
+	}
+	if expr == "" {
+		return objects
+	}
+	var out []map[string]any
+	for _, obj := range objects {
+		if evalPSFilterExpr(obj, expr) {
+			out = append(out, obj)
+		}
+	}
+	return out
+}
+
+func evalPSFilterExpr(obj map[string]any, expr string) bool {
+	expr = stripOuterParens(strings.TrimSpace(expr))
+	if expr == "" {
+		return true
+	}
+	if orParts := splitTopLevelKeyword(expr, "-or"); len(orParts) > 1 {
+		for _, p := range orParts {
+			if evalPSFilterExpr(obj, p) {
+				return true
+			}
+		}
+		return false
+	}
+	if andParts := splitTopLevelKeyword(expr, "-and"); len(andParts) > 1 {
+		for _, p := range andParts {
+			if !evalPSFilterExpr(obj, p) {
+				return false
+			}
+		}
+		return true
+	}
+	low := strings.ToLower(expr)
+	if strings.HasPrefix(low, "-not ") || strings.HasPrefix(low, "-not(") {
+		return !evalPSFilterExpr(obj, strings.TrimSpace(expr[4:]))
+	}
+	if strings.HasPrefix(expr, "!") {
+		return !evalPSFilterExpr(obj, strings.TrimSpace(expr[1:]))
+	}
+
+	reCmp := regexp.MustCompile(`(?i)^\$_\.([A-Za-z0-9_]+)\s+(-like|-notlike|-eq|-ne|-match|-notmatch)\s+(?:'([^']*)'|"([^"]*)"|(\S+))$`)
+	if m := reCmp.FindStringSubmatch(expr); len(m) == 6 {
+		prop := m[1]
+		op := strings.ToLower(m[2])
+		want := m[3]
+		if want == "" && m[4] != "" {
+			want = m[4]
+		}
+		if want == "" && m[5] != "" {
+			want = m[5]
+		}
+		got := ""
+		for k, v := range obj {
+			if strings.EqualFold(k, prop) && v != nil {
+				got = fmt.Sprint(v)
+				break
+			}
+		}
+		switch op {
+		case "-like":
+			if want == "" {
+				return got == ""
+			}
+			return WinWildcardMatch(want, got)
+		case "-notlike":
+			if want == "" {
+				return got != ""
+			}
+			return !WinWildcardMatch(want, got)
+		case "-eq":
+			return strings.EqualFold(got, want)
+		case "-ne":
+			return !strings.EqualFold(got, want)
+		case "-match":
+			if re, err := regexp.Compile("(?i)" + want); err == nil {
+				return re.MatchString(got)
+			}
+			return false
+		case "-notmatch":
+			if re, err := regexp.Compile("(?i)" + want); err == nil {
+				return !re.MatchString(got)
+			}
+			return true
+		}
+	}
+	return true
 }
 
 func formatPSList(objects []map[string]any, fieldOrder []string) string {
@@ -1988,8 +2738,6 @@ func (t *Twin) evalPowerShellStage(st *WindowsState, user, cwd, stage string) (C
 		switch strings.ToLower(className) {
 		case "win32_quickfixengineering":
 			return t.evalPowerShellStage(st, user, cwd, "Get-HotFix")
-		case "win32_service":
-			return t.evalPowerShellStage(st, user, cwd, "Get-Service")
 		default:
 			props, rows := t.wmiClassData(*st, "", className, "")
 			if len(rows) == 0 {
@@ -2074,17 +2822,20 @@ func (t *Twin) evalPowerShellStage(st *WindowsState, user, cwd, stage string) (C
 		return CmdResult{Stdout: strings.TrimRight(b.String(), "\r\n"), NewCWD: cwd}, objs
 
 	case "get-mpcomputerstatus":
+		def := st.effectiveDefender()
+		enabled := def.Enabled != nil && *def.Enabled
+		rtp := def.RealTimeProtection != nil && *def.RealTimeProtection
 		obj := map[string]any{
-			"AMServiceEnabled":              true,
-			"AntispywareEnabled":            true,
-			"AntivirusEnabled":              true,
-			"RealTimeProtectionEnabled":     true,
-			"NISEnabled":                    true,
-			"AMEngineVersion":               "1.1.23110.2",
-			"AMProductVersion":              "4.18.23110.3",
-			"AntivirusSignatureVersion":     "1.403.1120.0",
-			"AntispywareSignatureVersion":   "1.403.1120.0",
-			"AntivirusSignatureLastUpdated": "2024-01-15T12:00:00Z",
+			"AMServiceEnabled":              enabled,
+			"AntispywareEnabled":            enabled,
+			"AntivirusEnabled":              enabled,
+			"RealTimeProtectionEnabled":     rtp,
+			"NISEnabled":                    enabled,
+			"AMEngineVersion":               def.EngineVersion,
+			"AMProductVersion":              def.ProductVersion,
+			"AntivirusSignatureVersion":     def.AVSignatureVersion,
+			"AntispywareSignatureVersion":   def.AVSignatureVersion,
+			"AntivirusSignatureLastUpdated": def.LastUpdated,
 			"ComputerState":                 0,
 		}
 		fields := []string{
@@ -2109,7 +2860,7 @@ func (t *Twin) evalPowerShellStage(st *WindowsState, user, cwd, stage string) (C
 				"ProcessName": procName,
 				"Name":        procName,
 				"WS":          p.MemKB * 1024,
-				"Path":        `C:\Windows\System32\` + p.Name,
+				"Path":        resolveProcessExecutablePath(*st, p),
 			})
 			fmt.Fprintf(&b, "%7d  %6d  %7d  %9d  %5d  %s\r\n", 120, 12, p.MemKB, p.MemKB, p.PID, procName)
 		}
@@ -2156,20 +2907,27 @@ func (t *Twin) evalPowerShellStage(st *WindowsState, user, cwd, stage string) (C
 		return CmdResult{Stdout: out, NewCWD: cwd}, []map[string]any{obj}
 
 	case "get-winevent":
-		return execWevtutil(st, cwd, []string{"qe", extractPSArg(rest, "-logname", 0)}), nil
+		return execWevtutil(st, cwd, []string{"qe", extractPSArg(rest, "-logname", 0)}, t.ephemeralEventsLocked("")), nil
 
 	case "write-output", "echo":
 		return CmdResult{Stdout: strings.Join(rest, " "), NewCWD: cwd}, nil
 
 	default:
-		// Fallback to cmd.exe handler for hybrid commands (whoami, hostname, dir, etc.)
-		return t.execSingleLocked(context.Background(), st, user, cwd, stage), nil
+		// Fallback to cmd.exe handler only (never re-enter execPowerShellLocked to avoid infinite recursion).
+		return t.execCmdOnlyLocked(context.Background(), st, user, cwd, stage), nil
 	}
 }
 
 // --- Parsing & Shell Utility Helpers ---
 
 func expandWindowsEnv(st *WindowsState, user, s string) string {
+	pathVal := `C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\`
+	for k, v := range st.EnvVars {
+		if strings.EqualFold(k, "path") && v != "" {
+			pathVal = v
+			break
+		}
+	}
 	pairs := []string{
 		"%SystemRoot%", `C:\Windows`,
 		"%SYSTEMROOT%", `C:\Windows`,
@@ -2186,6 +2944,9 @@ func expandWindowsEnv(st *WindowsState, user, s string) string {
 		"%PROGRAMFILES%", `C:\Program Files`,
 		"%ProgramFiles(x86)%", `C:\Program Files (x86)`,
 		"%ProgramData%", `C:\ProgramData`,
+		"%PATH%", pathVal,
+		"%Path%", pathVal,
+		"%path%", pathVal,
 	}
 	for k, v := range st.EnvVars {
 		pairs = append(pairs, "%"+k+"%", v, "%"+strings.ToUpper(k)+"%", v)
@@ -2194,6 +2955,18 @@ func expandWindowsEnv(st *WindowsState, user, s string) string {
 }
 
 func unwrapCmdWrapper(line string) string {
+	cur := strings.TrimSpace(line)
+	for range 4 {
+		next := unwrapCmdWrapperOnce(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
+
+func unwrapCmdWrapperOnce(line string) string {
 	trimmed := strings.TrimSpace(line)
 	low := strings.ToLower(trimmed)
 	for _, prefix := range []string{

@@ -1,15 +1,21 @@
 package windows
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/dustinnoe/simverse/internal/store"
+	"github.com/sonroyaalmerol/go-smb-server/smb/ntlmssp"
 )
 
 type winrmShellState struct {
@@ -28,8 +34,12 @@ type winrmCommandState struct {
 }
 
 // HandleWinRM serves WS-Management (WinRM) requests on /wsman over HTTP (:5985) and HTTPS (:5986).
-// Supports Identify, Shell Create/Command/Receive/Signal/Delete, and Basic authentication.
+// Supports Identify (including unauthenticated /wsman-anon/identify), Shell Create/Command/Receive/Signal/Delete,
+// HTTP Basic, and NTLM/Negotiate authentication, while returning authentic Microsoft-HTTPAPI/2.0 404 responses
+// for all non-WinRM paths so web vulnerability scanners do not misclassify WinRM as a general web server.
 func (t *Twin) HandleWinRM(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Server", "Microsoft-HTTPAPI/2.0")
+
 	t.mu.Lock()
 	st := t.loadStateLocked(r.Context())
 	t.mu.Unlock()
@@ -39,11 +49,41 @@ func (t *Twin) HandleWinRM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Authenticate request via HTTP Basic (or challenge with Basic + Negotiate).
-	user, ok := t.authenticateWinRM(st, r)
+	cleanPath := strings.ToLower(strings.TrimRight(r.URL.Path, "/"))
+	switch cleanPath {
+	case "/wsman", "/wsman-anon/identify", "/wsman-anon":
+	default:
+		w.Header().Set("Content-Type", "text/html; charset=us-ascii")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd"><HTML><HEAD><TITLE>Not Found</TITLE><META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD><BODY><h2>Not Found</h2><hr><p>HTTP Error 404. The requested resource is not found.</p></BODY></HTML>`))
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Unauthenticated WS-Management Identify endpoint used by scanners and WinRM clients.
+	if cleanPath == "/wsman-anon/identify" || cleanPath == "/wsman-anon" {
+		w.Header().Set("Content-Type", "application/soap+xml;charset=UTF-8")
+		_, _ = w.Write([]byte(winrmIdentifyXML(st)))
+		return
+	}
+
+	// Authenticate request via HTTP Basic or NTLM/Negotiate.
+	user, challengeHdr, ok := t.authenticateWinRM(st, r)
 	if !ok {
-		w.Header().Set("WWW-Authenticate", `Basic realm="WSMAN"`)
-		w.Header().Add("WWW-Authenticate", "Negotiate")
+		if challengeHdr != "" {
+			w.Header().Set("WWW-Authenticate", challengeHdr)
+		} else {
+			w.Header().Set("WWW-Authenticate", "Negotiate")
+			w.Header().Add("WWW-Authenticate", "NTLM")
+			if st.WinRM.AllowBasic {
+				w.Header().Add("WWW-Authenticate", `Basic realm="WSMAN"`)
+			}
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -60,18 +100,7 @@ func (t *Twin) HandleWinRM(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case strings.Contains(action, "/Identify") || strings.Contains(body, ":Identify") || strings.Contains(body, "<Identify"):
-		resp := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsmid="http://schemas.dmtf.org/wbem/wsman/identity/1/wsmanidentity.xsd">
-  <s:Header/>
-  <s:Body>
-    <wsmid:IdentifyResponse>
-      <wsmid:ProtocolVersion>http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd</wsmid:ProtocolVersion>
-      <wsmid:ProductVendor>Microsoft Corporation</wsmid:ProductVendor>
-      <wsmid:ProductVersion>OS: %d.%d.%d SP: 0.0 Stack: 3.0</wsmid:ProductVersion>
-    </wsmid:IdentifyResponse>
-  </s:Body>
-</s:Envelope>`, st.OS.MajorVersion, st.OS.MinorVersion, st.OS.BuildNumber)
-		_, _ = w.Write([]byte(resp))
+		_, _ = w.Write([]byte(winrmIdentifyXML(st)))
 
 	case strings.HasSuffix(action, "/transfer/Create"):
 		shellID := strings.ToUpper(store.NewUUIDv7())
@@ -226,15 +255,118 @@ func (t *Twin) HandleWinRM(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (t *Twin) authenticateWinRM(st WindowsState, r *http.Request) (string, bool) {
+func winrmIdentifyXML(st WindowsState) string {
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsmid="http://schemas.dmtf.org/wbem/wsman/identity/1/wsmanidentity.xsd">
+  <s:Header/>
+  <s:Body>
+    <wsmid:IdentifyResponse>
+      <wsmid:ProtocolVersion>http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd</wsmid:ProtocolVersion>
+      <wsmid:ProductVendor>Microsoft Corporation</wsmid:ProductVendor>
+      <wsmid:ProductVersion>OS: %d.%d.%d SP: 0.0 Stack: 3.0</wsmid:ProductVersion>
+    </wsmid:IdentifyResponse>
+  </s:Body>
+</s:Envelope>`, st.OS.MajorVersion, st.OS.MinorVersion, st.OS.BuildNumber)
+}
+
+func (t *Twin) authenticateWinRM(st WindowsState, r *http.Request) (string, string, bool) {
 	if st.WinRM.AllowBasic {
 		if user, pass, ok := r.BasicAuth(); ok {
 			if acct, exists := st.FindUser(user); exists && acct.Enabled && acct.Password == pass {
-				return acct.Username, true
+				return acct.Username, "", true
 			}
 		}
 	}
-	return "", false
+
+	authHdr := strings.TrimSpace(r.Header.Get("Authorization"))
+	if authHdr == "" {
+		return "", "", false
+	}
+	parts := strings.SplitN(authHdr, " ", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	scheme := parts[0]
+	if !strings.EqualFold(scheme, "Negotiate") && !strings.EqualFold(scheme, "NTLM") {
+		return "", "", false
+	}
+	rawTok, err := base64.StdEncoding.DecodeString(strings.TrimSpace(parts[1]))
+	if err != nil || len(rawTok) < 12 {
+		return "", "", false
+	}
+
+	isSPNEGO := !bytes.HasPrefix(rawTok, ntlmssp.Signature[:])
+	msg := rawTok
+	if isSPNEGO {
+		msg, err = ntlmssp.UnwrapSPNEGOToken(rawTok)
+		if err != nil || len(msg) < 12 {
+			return "", "", false
+		}
+	}
+	if !bytes.HasPrefix(msg, ntlmssp.Signature[:]) {
+		return "", "", false
+	}
+
+	clientKey := r.RemoteAddr
+	if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil && host != "" {
+		clientKey = host
+	}
+
+	msgType := binary.LittleEndian.Uint32(msg[8:12])
+	switch msgType {
+	case ntlmssp.MsgNegotiate:
+		if _, err := ntlmssp.ParseNegotiateMessage(msg); err != nil {
+			return "", "", false
+		}
+		var challenge [8]byte
+		_, _ = rand.Read(challenge[:])
+		t.mu.Lock()
+		if t.winrmChallenges == nil {
+			t.winrmChallenges = make(map[string][8]byte)
+		}
+		if len(t.winrmChallenges) > 256 {
+			clear(t.winrmChallenges)
+		}
+		t.winrmChallenges[clientKey] = challenge
+		t.mu.Unlock()
+
+		challBytes := buildWindowsNTLMChallenge(st, challenge)
+		outTok := challBytes
+		if isSPNEGO {
+			if wrapped, wErr := ntlmssp.WrapSPNEGOChallenge(challBytes); wErr == nil {
+				outTok = wrapped
+			}
+		}
+		return "", scheme + " " + base64.StdEncoding.EncodeToString(outTok), false
+
+	case ntlmssp.MsgAuthenticate:
+		t.mu.Lock()
+		challenge, hasChallenge := t.winrmChallenges[clientKey]
+		delete(t.winrmChallenges, clientKey)
+		t.mu.Unlock()
+		if !hasChallenge {
+			return "", "", false
+		}
+		am, err := ntlmssp.ParseAuthenticateMessage(msg)
+		if err != nil {
+			return "", "", false
+		}
+		domain := ntlmssp.UTF16String(am.DomainName)
+		user := ntlmssp.UTF16String(am.UserName)
+		acct, exists := st.FindUser(user)
+		if !exists || !acct.Enabled || len(am.NtChallengeResponse) < 16 {
+			return "", "", false
+		}
+		for _, domCandidate := range []string{domain, st.Domain, st.ComputerName, ""} {
+			key := ntlmssp.NTOWFv2(acct.Password, user, domCandidate)
+			proof := ntlmssp.ComputeNTProofStr(key, challenge[:], am.NtChallengeResponse)
+			if subtle.ConstantTimeCompare(proof, am.NtChallengeResponse[:16]) == 1 {
+				return acct.Username, "", true
+			}
+		}
+	}
+
+	return "", "", false
 }
 
 var (

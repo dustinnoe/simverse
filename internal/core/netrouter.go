@@ -684,8 +684,10 @@ func (nr *NetRouter) serveDeviceHTTPListener(grp *deviceConnGroup, dev DeviceTwi
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	serveLn := ln
-	if useTLS && nr.ca != nil {
-		serveLn = tls.NewListener(ln, nr.ca.TLSConfig())
+	if useTLS {
+		if tlsCfg := DeviceTLSConfig(devCopy, nr.ca); tlsCfg != nil {
+			serveLn = tls.NewListener(ln, tlsCfg)
+		}
 	}
 	go func() {
 		_ = srv.Serve(serveLn)
@@ -707,8 +709,10 @@ func (nr *NetRouter) serveWinRMListener(grp *deviceConnGroup, dev DeviceTwin, wi
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	serveLn := ln
-	if useTLS && nr.ca != nil {
-		serveLn = tls.NewListener(ln, nr.ca.TLSConfig())
+	if useTLS {
+		if tlsCfg := DeviceTLSConfig(devCopy, nr.ca); tlsCfg != nil {
+			serveLn = tls.NewListener(ln, tlsCfg)
+		}
 	}
 	go func() {
 		_ = srv.Serve(serveLn)
