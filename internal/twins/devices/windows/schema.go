@@ -124,7 +124,7 @@ type StartupItem struct {
 	Wow64   bool   `json:"wow64,omitempty" yaml:"wow64,omitempty"`
 }
 
-// PortEntry models an extra listening socket reported by netstat -ano (e.g. wmi_netstat.nasl).
+// PortEntry models an extra listening socket reported by netstat -ano.
 type PortEntry struct {
 	Proto string `json:"proto,omitempty" yaml:"proto,omitempty"` // TCP | UDP
 	Addr  string `json:"addr,omitempty" yaml:"addr,omitempty"`   // 0.0.0.0 | 127.0.0.1 | host IP
@@ -132,7 +132,7 @@ type PortEntry struct {
 	PID   uint32 `json:"pid,omitempty" yaml:"pid,omitempty"`
 }
 
-// SecurityConfig models Windows security posture settings checked by Nessus plugins.
+// SecurityConfig models Windows security posture settings exposed via registry and WMI.
 type SecurityConfig struct {
 	UAC                 *bool          `json:"uac,omitempty" yaml:"uac,omitempty"`
 	LMCompatibility     *uint32        `json:"lm_compatibility,omitempty" yaml:"lm_compatibility,omitempty"` // 0-5

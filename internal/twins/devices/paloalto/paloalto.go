@@ -76,8 +76,8 @@ func (t *Twin) SetServiceChangeHook(fn func()) {
 }
 
 // DeviceTLSConfig implements core.TLSCertTwin. When tls.appliance_cert is enabled,
-// serves a self-signed certificate with O="Palo Alto Networks", OU="Support" (matching
-// Nessus os_fingerprint_sslcert.nasl). Otherwise delegates to the Simverse Root CA.
+// serves a self-signed certificate with O="Palo Alto Networks", OU="Support".
+// Otherwise delegates to the Simverse Root CA.
 func (t *Twin) DeviceTLSConfig(fallback *tls.Config) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -1296,7 +1296,7 @@ func renderGlobalProtectGatewaysCLI(gateways []GlobalProtectGateway) string {
 		tunnelMode := "yes"
 		if !gp.TunnelMode {
 			// Default to tunnel-mode yes if omitted only when no other fields set?
-			// Keep explicit bool, still emit roles/client-auth which Nessus matches.
+			// Keep explicit bool while still emitting standard roles/client-auth lines.
 			tunnelMode = "no"
 		}
 		fmt.Fprintf(&b, "set global-protect global-protect-gateway %s roles default login-lifetime days 30\n", gp.Name)

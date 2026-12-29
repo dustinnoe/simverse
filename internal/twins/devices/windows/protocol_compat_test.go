@@ -33,9 +33,9 @@ func newTestWindowsTwin(t *testing.T, id, ipStr, hostname string) *Twin {
 	return New(id, netip.MustParseAddr(ipStr), hostname, st)
 }
 
-func TestNessusWire_WinregExactSizesAndLayouts(t *testing.T) {
+func TestWindowsWire_WinregExactSizesAndLayouts(t *testing.T) {
 	ctx := context.Background()
-	tw := newTestWindowsTwin(t, "ws-nessus", "10.10.0.50", "ws-nessus.corp.local")
+	tw := newTestWindowsTwin(t, "ws-winreg", "10.10.0.50", "ws-winreg.corp.local")
 	sess := newRPCPipeSession(tw, "winreg", "Administrator", "10.10.254.2:55000", true)
 
 	// OpenLocalMachine (opnum 2)
@@ -62,13 +62,13 @@ func TestNessusWire_WinregExactSizesAndLayouts(t *testing.T) {
 	var cvHandle [20]byte
 	copy(cvHandle[:], subResp[:20])
 
-	// 1. BaseRegQueryInfoKey (opnum 16): Nessus smb_reg.static:326 asserts exact 48 bytes!
+	// 1. BaseRegQueryInfoKey (opnum 16): MS-RRP response must be exact 48 bytes.
 	qiResp, ok := sess.handleWinreg(ctx, 16, cvHandle[:])
 	if !ok {
 		t.Fatalf("BaseRegQueryInfoKey not handled")
 	}
 	if len(qiResp) != 48 {
-		t.Fatalf("BaseRegQueryInfoKey len=%d, want exact 48 (Nessus smb_reg.static:326)", len(qiResp))
+		t.Fatalf("BaseRegQueryInfoKey len=%d, want exact 48", len(qiResp))
 	}
 	if status := binary.LittleEndian.Uint32(qiResp[44:48]); status != 0 {
 		t.Fatalf("BaseRegQueryInfoKey status=%d, want 0", status)
@@ -79,7 +79,7 @@ func TestNessusWire_WinregExactSizesAndLayouts(t *testing.T) {
 		t.Fatalf("unexpected QueryInfoKey counts: subkeys=%d values=%d", numSubkeys, numValues)
 	}
 
-	// 2. BaseRegEnumKey (opnum 9): Nessus smb_reg.static:601 asserts strlen(rep) >= pos + 20 with status at pos+16!
+	// 2. BaseRegEnumKey (opnum 9): MS-RRP trailer must be >= pos + 20 with status at pos+16.
 	ekReq := newNDRWriter()
 	ekReq.writeRaw(cvHandle[:])
 	ekReq.writeU32(0) // index 0
@@ -94,13 +94,13 @@ func TestNessusWire_WinregExactSizesAndLayouts(t *testing.T) {
 		pos += 2
 	}
 	if len(ekResp) < pos+20 {
-		t.Fatalf("BaseRegEnumKey len=%d < pos+20 (%d) (Nessus smb_reg.static:601)", len(ekResp), pos+20)
+		t.Fatalf("BaseRegEnumKey len=%d < pos+20 (%d)", len(ekResp), pos+20)
 	}
 	if code := binary.LittleEndian.Uint32(ekResp[pos+16 : pos+20]); code != 0 {
 		t.Fatalf("BaseRegEnumKey status at pos+16 = %d, want 0", code)
 	}
 
-	// 3. BaseRegEnumValue (opnum 10) with lpData=NULL: Nessus smb_reg.static:505 asserts pos+32 with status at pos+28!
+	// 3. BaseRegEnumValue (opnum 10) with lpData=NULL: MS-RRP response must be pos+32 with status at pos+28.
 	evReq := newNDRWriter()
 	evReq.writeRaw(cvHandle[:])
 	evReq.writeU32(0)          // index 0
@@ -111,7 +111,7 @@ func TestNessusWire_WinregExactSizesAndLayouts(t *testing.T) {
 	evReq.writeU32(0)          // actual_count
 	evReq.writeU32(0x00020004) // lpType ptr
 	evReq.writeU32(0)          // lpType val
-	evReq.writeU32(0)          // lpData = NULL (exact Nessus direct_RegEnumValue layout)
+	evReq.writeU32(0)          // lpData = NULL (MS-RRP name/type probe layout)
 	evReq.writeU32(0x00020008) // lpcbData ptr
 	evReq.writeU32(0)          // lpcbData val
 	evReq.writeU32(0x0002000C) // lpcbLen ptr
@@ -128,14 +128,14 @@ func TestNessusWire_WinregExactSizesAndLayouts(t *testing.T) {
 		vPos += 2
 	}
 	if len(evResp) != vPos+32 {
-		t.Fatalf("BaseRegEnumValue (lpData=NULL) len=%d, want exact pos+32 (%d) (Nessus smb_reg.static:505)", len(evResp), vPos+32)
+		t.Fatalf("BaseRegEnumValue (lpData=NULL) len=%d, want exact pos+32 (%d)", len(evResp), vPos+32)
 	}
 	if code := binary.LittleEndian.Uint32(evResp[vPos+28 : vPos+32]); code != 0 {
 		t.Fatalf("BaseRegEnumValue status at pos+28 = %d, want 0", code)
 	}
 }
 
-func TestNessusWire_SAMR_PolicyAndUserDisplayInfo(t *testing.T) {
+func TestWindowsWire_SAMR_PolicyAndUserDisplayInfo(t *testing.T) {
 	ctx := context.Background()
 	tw := newTestWindowsTwin(t, "ws-samr", "10.10.0.51", "ws-samr.corp.local")
 	sess := newRPCPipeSession(tw, "samr", "Administrator", "10.10.254.2:55001", true)
@@ -148,7 +148,7 @@ func TestNessusWire_SAMR_PolicyAndUserDisplayInfo(t *testing.T) {
 	var srvH [20]byte
 	copy(srvH[:], connResp[len(connResp)-24:len(connResp)-4])
 
-	// SamrLookupDomainInSamServer (opnum 5): Nessus smb_sam.static:210 reads SID from rep[8 : len-4]
+	// SamrLookupDomainInSamServer (opnum 5): MS-SAMR returns binary SID at rep[8 : len-4].
 	lookupReq := newNDRWriter()
 	lookupReq.writeRaw(srvH[:])
 	lookupReq.writeRPCUnicodeString("WS-SAMR", false)
@@ -189,7 +189,7 @@ func TestNessusWire_SAMR_PolicyAndUserDisplayInfo(t *testing.T) {
 			t.Fatalf("SamrQueryInformationDomain2 level %d unhandled", tc.level)
 		}
 		if len(resp) != tc.wantLen {
-			t.Fatalf("SamrQueryInformationDomain2 level %d len=%d, want %d (Nessus smb_sam.static)", tc.level, len(resp), tc.wantLen)
+			t.Fatalf("SamrQueryInformationDomain2 level %d len=%d, want %d", tc.level, len(resp), tc.wantLen)
 		}
 		if status := binary.LittleEndian.Uint32(resp[len(resp)-4:]); status != 0 {
 			t.Fatalf("SamrQueryInformationDomain2 level %d status=%d", tc.level, status)
@@ -207,7 +207,7 @@ func TestNessusWire_SAMR_PolicyAndUserDisplayInfo(t *testing.T) {
 		req.writeRaw(domH[:])
 		req.writeU32(1)          // level 1 (DomainDisplayUser)
 		req.writeU32(idx)        // index
-		req.writeU32(1)          // entry count = 1 (exact Nessus smb_sam.static:1012)
+		req.writeU32(1)          // entry count = 1 (single-entry pagination)
 		req.writeU32(0x7fffffff) // max len
 		resp, ok := sess.handleSamr(ctx, 40, req.bytes())
 		if !ok || len(resp) < 72 {
@@ -232,7 +232,7 @@ func TestNessusWire_SAMR_PolicyAndUserDisplayInfo(t *testing.T) {
 	}
 }
 
-func TestNessusWire_EPMAP_TCP135_And_NamedPipe(t *testing.T) {
+func TestWindowsWire_EPMAP_TCP135_And_NamedPipe(t *testing.T) {
 	ctx := context.Background()
 	tw := newTestWindowsTwin(t, "ws-epm", "10.10.0.52", "ws-epm.corp.local")
 
@@ -258,12 +258,12 @@ func TestNessusWire_EPMAP_TCP135_And_NamedPipe(t *testing.T) {
 	if numEntries < 6 {
 		t.Fatalf("expected >=6 EPMAP endpoints, got %d", numEntries)
 	}
-	// Since all endpoints fit in max_entries=10, handle should be all zeros (end of enum for dcetest.nasl).
+	// Since all endpoints fit in max_entries=10, handle should be all zeros (end of enum).
 	if !bytes.Equal(resp[0:20], zeroH[:]) {
 		t.Fatalf("expected zero handle on final EPMAP page")
 	}
 
-	// 2. Over raw TCP :135 (net.Pipe) — verify 60-byte BindAck (msrpc_services.nasl) + ept_lookup!
+	// 2. Over raw TCP :135 (net.Pipe) — verify 60-byte BindAck + ept_lookup.
 	clientConn, serverConn := net.Pipe()
 	defer clientConn.Close()
 	go func() { _ = tw.HandleDCOM(ctx, serverConn, 135) }()
@@ -283,7 +283,7 @@ func TestNessusWire_EPMAP_TCP135_And_NamedPipe(t *testing.T) {
 		t.Fatalf("read bind_ack body: %v", err)
 	}
 	if fragLen != 60 {
-		t.Fatalf("TCP :135 BindAck len=%d, want 60 (msrpc_services.nasl)", fragLen)
+		t.Fatalf("TCP :135 BindAck len=%d, want 60", fragLen)
 	}
 
 	// Send ept_lookup request (opnum 2)
@@ -346,11 +346,11 @@ func buildTestRPCRequestPDU(callID uint32, ctxID, opnum uint16, stub []byte) []b
 	return append(hdr, stub...)
 }
 
-func TestNessusWire_SMB2Create88Bytes_QueryInfo2Step_SMBv1_And_NTLMSSP(t *testing.T) {
+func TestWindowsWire_SMB2Create88Bytes_QueryInfo2Step_SMBv1_And_NTLMSSP(t *testing.T) {
 	ctx := context.Background()
 	tw := newTestWindowsTwin(t, "ws-smb", "10.10.0.53", "ws-smb.corp.local")
 
-	// 1. appendSMB2CreateResponse must be exact 88 bytes (Nessus smb2_func.static:868)
+	// 1. appendSMB2CreateResponse must be exact 88 bytes (MS-SMB2 §2.2.14).
 	cr := appendSMB2CreateResponse(nil, wire.CreateResponse{
 		CreateAction: 1,
 		FileId:       [16]byte{1, 2, 3, 4},
@@ -438,7 +438,7 @@ func TestNessusWire_SMB2Create88Bytes_QueryInfo2Step_SMBv1_And_NTLMSSP(t *testin
 	}
 }
 
-func TestNessusWMI_WQLBooleans_StdRegProv_And_ExpandedClasses(t *testing.T) {
+func TestWindowsWMI_WQLBooleans_StdRegProv_And_ExpandedClasses(t *testing.T) {
 	ctx := context.Background()
 	tw := newTestWindowsTwin(t, "ws-wmi", "10.10.0.54", "ws-wmi.corp.local")
 	if err := tw.Seed(ctx, map[string]any{
@@ -457,13 +457,13 @@ func TestNessusWMI_WQLBooleans_StdRegProv_And_ExpandedClasses(t *testing.T) {
 	st := tw.loadStateLocked(ctx)
 	tw.mu.Unlock()
 
-	// 1. WQL boolean filtering: `WHERE IPEnabled = TRUE` (wmi_list_interfaces.nasl)
+	// 1. WQL boolean filtering: `WHERE IPEnabled = TRUE`
 	_, _, nicRows := tw.evalWQL(st, `root\CIMV2`, `SELECT Description, IPAddress, MACAddress, InterfaceIndex, MTU FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = TRUE`)
 	if len(nicRows) != 1 {
 		t.Fatalf("WQL WHERE IPEnabled = TRUE returned %d rows, want 1", len(nicRows))
 	}
 
-	// 2. WQL numeric boolean filtering: `WHERE LocalAccount=1` (wmi_enum_local_users.nasl)
+	// 2. WQL numeric boolean filtering: `WHERE LocalAccount=1`
 	_, _, userRows := tw.evalWQL(st, `root\CIMV2`, `SELECT Name, SID, Disabled, Lockout FROM Win32_UserAccount WHERE LocalAccount = 1`)
 	if len(userRows) < 2 {
 		t.Fatalf("WQL WHERE LocalAccount = 1 returned %d rows, want >=2", len(userRows))
@@ -473,7 +473,7 @@ func TestNessusWMI_WQLBooleans_StdRegProv_And_ExpandedClasses(t *testing.T) {
 		t.Fatalf("WQL WHERE Disabled = FALSE unexpected: %v", enabledRows)
 	}
 
-	// 3. Win32_GroupUser full path format (wmi_enum_local_group_memberships.nasl)
+	// 3. Win32_GroupUser full path format
 	_, _, guRows := tw.evalWQL(st, `root\CIMV2`, `SELECT GroupComponent, PartComponent FROM Win32_GroupUser`)
 	if len(guRows) == 0 {
 		t.Fatalf("Win32_GroupUser empty")
@@ -501,7 +501,7 @@ func TestNessusWMI_WQLBooleans_StdRegProv_And_ExpandedClasses(t *testing.T) {
 		t.Fatalf("Win32_BIOS unexpected: %v", biosRows)
 	}
 
-	// 5. StdRegProv.GetDWORDValue parameter decoding + execution (bios_get_info_wmi.nasl)
+	// 5. StdRegProv.GetDWORDValue parameter decoding + execution
 	inObj := encodeWMIOInstanceObject("__PARAMETERS", []wmioPropDef{
 		{Name: "hDefKey", Type: cimTypeUint32},
 		{Name: "sSubKeyName", Type: cimTypeString},
@@ -546,7 +546,7 @@ func TestNessusWMI_WQLBooleans_StdRegProv_And_ExpandedClasses(t *testing.T) {
 	}
 }
 
-func TestWindowsScenarioSchemaV1_And_NessusLabYAML(t *testing.T) {
+func TestWindowsScenarioSchemaV1_And_EnterpriseLabYAML(t *testing.T) {
 	ctx := context.Background()
 	tw := newTestWindowsTwin(t, "win-v1", "10.10.0.60", "win-v1.corp.simverse")
 
@@ -555,8 +555,8 @@ func TestWindowsScenarioSchemaV1_And_NessusLabYAML(t *testing.T) {
 		t.Fatalf("expected error for unsupported schema_version")
 	}
 
-	// Load and seed every Windows device from examples/scenarios/windows-nessus-lab.yaml
-	yamlPath := filepath.Join("..", "..", "..", "..", "examples", "scenarios", "windows-nessus-lab.yaml")
+	// Load and seed every Windows device from examples/scenarios/windows-enterprise.yaml
+	yamlPath := filepath.Join("..", "..", "..", "..", "examples", "scenarios", "windows-enterprise.yaml")
 	raw, err := os.ReadFile(yamlPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", yamlPath, err)
@@ -615,11 +615,11 @@ func TestWindowsScenarioSchemaV1_And_NessusLabYAML(t *testing.T) {
 		}
 	}
 	if winCount < 3 {
-		t.Fatalf("expected >=3 Windows devices in windows-nessus-lab.yaml, got %d", winCount)
+		t.Fatalf("expected >=3 Windows devices in windows-enterprise.yaml, got %d", winCount)
 	}
 }
 
-func TestNessusTelemetry_DCERPC_Shares502_SecurityDescriptors_Wkssvc_Lsarpc_Samr(t *testing.T) {
+func TestWindowsTelemetry_DCERPC_Shares502_SecurityDescriptors_Wkssvc_Lsarpc_Samr(t *testing.T) {
 	ctx := context.Background()
 	tw := newTestWindowsTwin(t, "ws-rpc-ext", "10.10.0.61", "ws-rpc-ext.corp.simverse")
 	if err := tw.Seed(ctx, map[string]any{
@@ -809,7 +809,7 @@ func TestNessusTelemetry_DCERPC_Shares502_SecurityDescriptors_Wkssvc_Lsarpc_Samr
 	}
 }
 
-func TestNessusTelemetry_Registry_VFS_WMI_CLI_PowerShell_And_WinRM(t *testing.T) {
+func TestWindowsTelemetry_Registry_VFS_WMI_CLI_PowerShell_And_WinRM(t *testing.T) {
 	ctx := context.Background()
 	tw := newTestWindowsTwin(t, "win2022-test", "10.10.0.62", "win2022-test.corp.simverse")
 	if err := tw.Seed(ctx, map[string]any{
@@ -956,7 +956,7 @@ func TestNessusTelemetry_Registry_VFS_WMI_CLI_PowerShell_And_WinRM(t *testing.T)
 		t.Fatalf("Win32_Share missing D$: %v", shares)
 	}
 
-	// 3. CLI & PowerShell Nessus commands
+	// 3. CLI & PowerShell inventory commands
 	if out := tw.ExecuteCommand(ctx, "Administrator", `C:\`, `C:\Windows\System32\cmd.exe /c "C:\Windows\System32\cmd.exe /c C:\Windows\System32\netsh.exe advfirewall firewall show rule name=all verbose"`).Stdout; !strings.Contains(out, "Rule Name:") {
 		t.Fatalf("nested cmd /c netsh show rule failed: %q", out)
 	}
@@ -982,7 +982,7 @@ func TestNessusTelemetry_Registry_VFS_WMI_CLI_PowerShell_And_WinRM(t *testing.T)
 		t.Fatalf("vssadmin failed: %q", out)
 	}
 
-	// Exact Nessus Log4j PowerShell scanner script
+	// Log4j PowerShell JAR archive search script
 	log4jCmd := `C:\Windows\System32\cmd.exe /c C:\Windows\System32\WindowsPowershell\v1.0\powershell -NoProfile -Command "& {$j = sajb {$ErrorActionPreference = 'SilentlyContinue';$jars = $(Get-ChildItem -Path 'C:\*', 'D:\*' -Recurse -Include '*.jar','*.war','*.ear');$rxp_log4j = '(?:\\|\/)(log4j-?(?:core-?)?(\d[.\d]+)?\.jar)';$rxp_class = '(.*JndiLookup.class)?';-join('num_jars_found:',$num_jars_found);};$r = wjb $j -Timeout 2880; rcjb $j;}"`
 	log4jOut := tw.ExecuteCommand(ctx, "Administrator", `C:\Windows\System32`, log4jCmd).Stdout
 	if !strings.Contains(log4jOut, "num_jars_found:1") ||
@@ -990,14 +990,14 @@ func TestNessusTelemetry_Registry_VFS_WMI_CLI_PowerShell_And_WinRM(t *testing.T)
 		t.Fatalf("Log4j PowerShell scan output mismatch:\n%s", log4jOut)
 	}
 
-	// Nessus LocalGroup ADSI script
+	// LocalGroup ADSI script
 	lgCmd := `powershell -NoProfile -Command "& {$j = sajb {$groups = Get-LocalGroup | Select-Object Name, Domain, SID; $group = [ADSI]'WinNT://host/Administrators'};$r = wjb $j -Timeout 300; rcjb $j;}"`
 	lgOut := tw.ExecuteCommand(ctx, "Administrator", `C:\`, lgCmd).Stdout
 	if !strings.Contains(lgOut, "S-1-5-32-544|Administrators") || !strings.Contains(lgOut, `WIN2022-TEST\Administrator|User|Local`) {
 		t.Fatalf("LocalGroup ADSI output mismatch:\n%s", lgOut)
 	}
 
-	// Nessus Get-CIMInstance Win32_Service | ? { ... } | Select-Object -Property StartName
+	// Get-CIMInstance Win32_Service | ? { ... } | Select-Object -Property StartName
 	svcPSCmd := `powershell -NoProfile -Command "& {$j = sajb {$ErrorActionPreference = 'SilentlyContinue';Get-CIMInstance -Class Win32_Service | ? {(-not ($_.StartName -like '*LocalSystem*')) -and (-not ($_.StartName -like '*LocalService*')) -and (-not ($_.StartName -like '*NetworkService*')) -and (-not ($_.StartName -like '')) } | Select-Object -Property StartName};$r = wjb $j -Timeout 300; rcjb $j;}"`
 	svcPSOut := tw.ExecuteCommand(ctx, "Administrator", `C:\`, svcPSCmd).Stdout
 	if !strings.Contains(svcPSOut, `WIN2022-TEST\svc_billing`) || strings.Contains(svcPSOut, "LocalSystem") {
@@ -1011,13 +1011,13 @@ func TestNessusTelemetry_Registry_VFS_WMI_CLI_PowerShell_And_WinRM(t *testing.T)
 	}
 
 	// Azure AD Join script writes UTF-16LE JSON to VFS
-	aadScript := `Add-Type -TypeDefinition 'public class NetAPI32{ public static extern int NetGetAadJoinInformation(); }'; $ret | ConvertTo-Json -Compress | Out-File -Encoding Unicode -FilePath $env:SystemRoot'\TEMP\nessus_azure_ad_join_TEST1234.txt'`
+	aadScript := `Add-Type -TypeDefinition 'public class NetAPI32{ public static extern int NetGetAadJoinInformation(); }'; $ret | ConvertTo-Json -Compress | Out-File -Encoding Unicode -FilePath $env:SystemRoot'\TEMP\azure_ad_join_TEST1234.txt'`
 	aadB64 := base64.StdEncoding.EncodeToString(utf16LEBytes(aadScript))
 	tw.ExecuteCommand(ctx, "Administrator", `C:\`, `powershell.exe -EncodedCommand `+aadB64)
 	tw.mu.Lock()
 	stAfter := tw.loadStateLocked(ctx)
 	tw.mu.Unlock()
-	aadNode, ok := stAfter.GetNode(`C:\Windows\TEMP\nessus_azure_ad_join_TEST1234.txt`)
+	aadNode, ok := stAfter.GetNode(`C:\Windows\TEMP\azure_ad_join_TEST1234.txt`)
 	if !ok || len(aadNode.NodeBytes()) < 4 || aadNode.NodeBytes()[0] != 0xFF || aadNode.NodeBytes()[1] != 0xFE {
 		t.Fatalf("Azure AD join UTF-16LE file not written properly: ok=%v", ok)
 	}
@@ -1027,9 +1027,9 @@ func TestNessusTelemetry_Registry_VFS_WMI_CLI_PowerShell_And_WinRM(t *testing.T)
 	}
 
 	// Cloud IMDS probe on aws_ec2
-	imdsCmd := `powershell.exe "& {echo nessus_cmd_AAA=_start; get-help Invoke-RestMethod; echo nessus_cmd_AAA=_stop;echo nessus_cmd_BBB=_start; Invoke-RestMethod -Method PUT http://169.254.169.254/latest/api/token; echo nessus_cmd_BBB=_stop;}"`
+	imdsCmd := `powershell.exe "& {echo probe_cmd_AAA=_start; get-help Invoke-RestMethod; echo probe_cmd_AAA=_stop;echo probe_cmd_BBB=_start; Invoke-RestMethod -Method PUT http://169.254.169.254/latest/api/token; echo probe_cmd_BBB=_stop;}"`
 	imdsOut := tw.ExecuteCommand(ctx, "Administrator", `C:\`, imdsCmd).Stdout
-	if !strings.Contains(imdsOut, "nessus_cmd_AAA=_start") || !strings.Contains(imdsOut, "AQAEAA-simverse-ec2-imds-v2-token") {
+	if !strings.Contains(imdsOut, "probe_cmd_AAA=_start") || !strings.Contains(imdsOut, "AQAEAA-simverse-ec2-imds-v2-token") {
 		t.Fatalf("IMDS probe output mismatch:\n%s", imdsOut)
 	}
 

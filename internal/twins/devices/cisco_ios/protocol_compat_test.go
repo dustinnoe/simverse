@@ -168,7 +168,7 @@ func TestCiscoProfiles_CatalogAndInference(t *testing.T) {
 	}
 }
 
-func TestCiscoFamilies_NessusSSHDetectionRegexes(t *testing.T) {
+func TestCiscoFamilies_SSHDetectionOutputs(t *testing.T) {
 	tests := []struct {
 		name              string
 		profile           string
@@ -408,7 +408,7 @@ func TestCiscoSNMP_MIBAndWLCEntityMIB(t *testing.T) {
 }
 
 func TestCiscoWebUI_ASASSLVPNAndISE(t *testing.T) {
-	// ASA SSL VPN login page (cisco_asa_ssl_vpn_detect.nasl)
+	// ASA SSL VPN login page
 	asa := newSeededTwin(t, "asa01", "10.10.0.22", "asa01.net.simverse", map[string]any{"profile": "asa5525"})
 	req := httptest.NewRequest(http.MethodGet, "https://10.10.0.22/+CSCOE+/logon.html", nil)
 	rec := httptest.NewRecorder()
@@ -418,10 +418,10 @@ func TestCiscoWebUI_ASASSLVPNAndISE(t *testing.T) {
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, `action="/+webvpn+/index.html"`) || !strings.Contains(body, `document.cookie="webvpnlogin=`) {
-		t.Errorf("ASA logon page missing Nessus markers:\n%s", body)
+		t.Errorf("ASA logon page missing expected AnyConnect WebVPN markers:\n%s", body)
 	}
 
-	// ISE WebUI login page & MnT Version API (cisco_ise_webui_detect.nasl)
+	// ISE WebUI login page & MnT Version API
 	ise := newSeededTwin(t, "ise01", "10.10.0.26", "ise01.net.simverse", map[string]any{"profile": "ise-3655"})
 	req = httptest.NewRequest(http.MethodGet, "https://10.10.0.26/admin/login.jsp", nil)
 	rec = httptest.NewRecorder()

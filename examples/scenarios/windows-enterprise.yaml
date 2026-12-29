@@ -1,5 +1,5 @@
-name: windows-nessus-lab
-description: Multi-host Windows Nessus credentialed & uncredentialed scan lab using Windows Schema v1 (Windows 10 workstation with realistic findings, hardened Windows 11 VMware endpoint, and AWS EC2 Windows Server 2022 app host). Reachable over dedicated 10.10.0.0/16 IPs via Tier 1 local TUN or Tier 2 WireGuard.
+name: windows-enterprise
+description: Multi-host Windows enterprise lab using Windows Schema v1 (Windows 10 workstation with realistic findings, hardened Windows 11 VMware endpoint, and AWS EC2 Windows Server 2022 app host). Reachable over dedicated 10.10.0.0/16 IPs via Tier 1 local TUN or Tier 2 WireGuard.
 reset_first: true
 
 devices:
@@ -151,7 +151,7 @@ devices:
           pid: 1024
       files:
         - path: C:\Shares\Shared\readme.txt
-          content: "Simverse Windows 10 Nessus scan lab share."
+          content: "Simverse Windows 10 enterprise lab share."
 
   - id: win11-corp
     vendor: windows

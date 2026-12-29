@@ -24,7 +24,7 @@ Simverse embeds a pure-Go SSH server (`golang.org/x/crypto/ssh` via `internal/ss
 
 ### 2. SNMPv2c (`:161/udp`)
 
-**SNMP (Simple Network Management Protocol)** is a lightweight, UDP-based protocol used by monitoring platforms (Prometheus `snmp_exporter`, Zabbix, Nagios, SolarWinds) and verification scripts to poll device telemetry and interface status.
+**SNMP (Simple Network Management Protocol)** is a lightweight, UDP-based protocol used by monitoring platforms (such as Prometheus `snmp_exporter`, Zabbix, and Nagios) and verification scripts to poll device telemetry and interface status.
 
 SNMP exposes device state as a hierarchical tree of numeric **OIDs (Object Identifiers)** defined by standardized **MIBs (Management Information Bases)**. In Simverse's Cisco IOS twin, the embedded SNMPv2c responder supports both `GetRequest` (read one exact OID) and `GetNextRequest` (walk the tree sequentially, as `snmpwalk` does) across standard **MIB-II** OIDs:
 

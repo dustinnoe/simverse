@@ -1752,19 +1752,19 @@ func (t *Twin) execPowerShellLocked(st *WindowsState, user, cwd, script string) 
 		return execPSVersionTable(st, cwd, lowScript)
 	}
 
-	// Handle Nessus Log4j JAR/WAR/EAR archive scanner script.
+	// Handle Log4j JAR/WAR/EAR archive inspection scripts.
 	if strings.Contains(lowScript, "$rxp_log4j") ||
 		(strings.Contains(lowScript, "jndilookup.class") && strings.Contains(lowScript, "num_jars_found")) {
 		return execPSLog4jScan(st, cwd, script)
 	}
 
-	// Handle Nessus Spring JAR scanner script.
+	// Handle Spring JAR archive inspection scripts.
 	if strings.Contains(lowScript, `spring.*\.jar`) ||
 		(strings.Contains(lowScript, "spring") && strings.Contains(lowScript, "zipfile") && strings.Contains(lowScript, ".jar")) {
 		return execPSSpringScan(st, cwd, script)
 	}
 
-	// Handle Nessus ADSI local group membership enumeration script.
+	// Handle ADSI local group membership enumeration scripts.
 	if strings.Contains(lowScript, "get-localgroup") && strings.Contains(lowScript, "[adsi]") {
 		return execPSLocalGroupMembers(st, cwd)
 	}
@@ -1774,13 +1774,13 @@ func (t *Twin) execPowerShellLocked(st *WindowsState, user, cwd, script string) 
 		return CmdResult{Stdout: psBool(st.effectiveSecureBoot()), NewCWD: cwd}
 	}
 
-	// Handle Nessus Azure AD / Entra ID join info script (`NetGetAadJoinInformation` + `Out-File`).
-	if strings.Contains(lowScript, "netgetaadjoininformation") || strings.Contains(lowScript, "nessus_azure_ad_join") {
+	// Handle Azure AD / Entra ID join info scripts (`NetGetAadJoinInformation` + `Out-File`).
+	if strings.Contains(lowScript, "netgetaadjoininformation") {
 		return execPSAzureADJoin(st, cwd, script)
 	}
 
-	// Handle Nessus batched cloud IMDS probe (`nessus_cmd_<b64>_start` / `169.254.169.254`).
-	if strings.Contains(lowScript, "nessus_cmd_") && strings.Contains(lowScript, "169.254.169.254") {
+	// Handle batched cloud IMDS probes (`echo <marker>_start; ...; echo <marker>_stop` targeting `169.254.169.254`).
+	if strings.Contains(lowScript, "169.254.169.254") && strings.Contains(lowScript, "_start") && strings.Contains(lowScript, "_stop") {
 		return execPSCloudIMDSProbe(st, cwd, script)
 	}
 
@@ -2249,7 +2249,7 @@ func execPSAzureADJoin(st *WindowsState, cwd, script string) CmdResult {
 func execPSCloudIMDSProbe(st *WindowsState, cwd, script string) CmdResult {
 	hw := st.effectiveHardware()
 	isEC2 := strings.EqualFold(hw.Preset, "aws_ec2")
-	reBlock := regexp.MustCompile(`(?is)echo\s+(nessus_cmd_[A-Za-z0-9+/=]+_start)\s*;\s*(.*?)\s*;\s*echo\s+(nessus_cmd_[A-Za-z0-9+/=]+_stop)`)
+	reBlock := regexp.MustCompile(`(?is)echo\s+([A-Za-z0-9_+/=-]+_start)\s*;\s*(.*?)\s*;\s*echo\s+([A-Za-z0-9_+/=-]+_stop)`)
 	matches := reBlock.FindAllStringSubmatch(script, -1)
 	if len(matches) == 0 {
 		return CmdResult{NewCWD: cwd}

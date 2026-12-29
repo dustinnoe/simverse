@@ -32,7 +32,7 @@ Select a profile with `config.profile` (or specify `config.os_family` / `config.
 | **`wlc`** | `air-ct5520` | `8.10.190.0` | `SSH-2.0-CISCO_WLC` (supports `none` auth for AireOS enumeration) | SSH (`show run-config`, `show sysinfo`, `show inventory`), SNMP `Cisco Controller` + ENTITY-MIB |
 
 !!! tip "Why SSH banners and userauth banners differ by OS family"
-    Credentialed scanners such as Tenable Nessus branch on the SSH identification string and pre-authentication banner (`SSH_MSG_USERAUTH_BANNER`) before choosing a shell handler. For example, IOS XR requires `-Cisco-2` in `ServerVersion`, NX-OS requires an OpenSSH identification string paired with a `Nexus <series> Switch` userauth banner, and Viptela uses a `viptela <version>` userauth banner. Each profile sets these values automatically, and you can override them under `config.ssh`.
+    Credentialed discovery and automation clients branch on the SSH identification string and pre-authentication banner (`SSH_MSG_USERAUTH_BANNER`) before choosing a shell handler. For example, IOS XR requires `-Cisco-2` in `ServerVersion`, NX-OS requires an OpenSSH identification string paired with a `Nexus <series> Switch` userauth banner, and Viptela uses a `viptela <version>` userauth banner. Each profile sets these values automatically, and you can override them under `config.ssh`.
 
 ## SSH CLI (`:22`)
 

@@ -477,7 +477,7 @@ func (s *WindowsState) PopulateBaselineFS(seededFiles []FileSeed) error {
 		}, nil)
 	}
 
-	// .NET Framework 4.8 baseline binaries (checked by microsoft_net_framework_installed.nasl & smb_check_dotnet_rollup.nasl)
+	// .NET Framework 4.8 baseline binaries
 	dotnetDir := `C:\Windows\Microsoft.NET\Framework64\v4.0.30319`
 	if strings.EqualFold(s.OS.Architecture, "x86") {
 		dotnetDir = `C:\Windows\Microsoft.NET\Framework\v4.0.30319`
@@ -499,7 +499,7 @@ func (s *WindowsState) PopulateBaselineFS(seededFiles []FileSeed) error {
 		}, nil)
 	}
 
-	// Windows Defender binaries (checked by microsoft_windows_defender_win_installed.nbin)
+	// Windows Defender binaries
 	def := s.effectiveDefender()
 	s.PutArtifactFile(`C:\Program Files\Windows Defender\MpCmdRun.exe`, &PEVersionInfo{
 		FileVersion:      def.ProductVersion,
@@ -625,7 +625,7 @@ func (s *WindowsState) PopulateBaselineFS(seededFiles []FileSeed) error {
 				node.Authenticode = sw.Authenticode
 			}
 			// For Java/JDK installs where pe_binary is java.exe and install_dir is the JDK root,
-			// also populate <install_dir>\bin\java.exe and <install_dir>\release so Nessus Java detectors match.
+			// also populate <install_dir>\bin\java.exe and <install_dir>\release to match real JDK layouts.
 			if strings.EqualFold(fname, "java.exe") && sw.InstallDir != "" && !strings.HasSuffix(strings.ToLower(strings.TrimRight(sw.InstallDir, `\`)), `\bin`) {
 				jdkRoot := strings.TrimRight(sw.InstallDir, `\`)
 				binCopy := *peInfo

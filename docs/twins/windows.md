@@ -3,7 +3,7 @@
 <span class="sv-pill">Vendor: `windows` &middot; Schema: `v1` &middot; Dedicated Virtual IP (`10.10.x.y`) &middot; Standard Ports (`:135`, `:445`, `:22`, `:5985`, `:5986`, `:49152`)</span>
 
 <div class="sv-banner" markdown="1">
-The Windows twin emulates a stateful Windows 10, Windows 11, or Windows Server host over **SMB2/SMB3 + DCE/RPC (`:445`)**, **WMI & Endpoint Mapper over DCOM (`:135` / `:49152`)**, **toggleable OpenSSH for Windows (`:22`)**, and **WinRM (`:5985` / `:5986`)**. It shares a unified virtual filesystem, live registry, synthetic PE/JAR artifact generator, and `cmd.exe`/PowerShell command engine with versioned declarative configuration (`schema_version: v1`) so vulnerability scanners (such as Nessus) and IT inventory tools can inspect OS builds, SMB/SAMR posture, BIOS/hardware telemetry, binary patch levels, WMI classes, and files just like a real Windows endpoint.
+The Windows twin emulates a stateful Windows 10, Windows 11, or Windows Server host over **SMB2/SMB3 + DCE/RPC (`:445`)**, **WMI & Endpoint Mapper over DCOM (`:135` / `:49152`)**, **toggleable OpenSSH for Windows (`:22`)**, and **WinRM (`:5985` / `:5986`)**. It shares a unified virtual filesystem, live registry, synthetic PE/JAR artifact generator, and `cmd.exe`/PowerShell command engine with versioned declarative configuration (`schema_version: v1`) so security scanners, configuration management tools, and IT inventory clients can inspect OS builds, SMB/SAMR posture, BIOS/hardware telemetry, binary patch levels, WMI classes, and files just like a real Windows endpoint.
 </div>
 
 ## Dedicated Virtual IP Addressing
@@ -20,7 +20,7 @@ Windows twins always bind **standard Windows ports directly on their own virtual
 
 ```mermaid
 flowchart LR
-    Scanner["Security Scanner / Client (Nessus, smbclient, ssh, WinRM, WMI)"]
+    Scanner["Management / Discovery Client (smbclient, ssh, WinRM, WMI)"]
     Scanner -->|"TCP :445 (SMB2/3 + NTLMv2)"| SMB["SMB2/3 Server"]
     Scanner -->|"TCP :135 & :49152 (EPMAP + DCOM PKT_PRIVACY)"| WMI["EPMAP & WMI over DCOM"]
     Scanner -->|"TCP :22 (if sshd running)"| SSH["OpenSSH for Windows"]
@@ -160,7 +160,7 @@ Without a `config` block, it boots as **Windows 10 Pro 22H2** (build `19045.3636
 
 ## Scenario Examples
 
-- **[windows-nessus-lab.yaml](https://github.com/dustinnoe/simverse/blob/main/examples/scenarios/windows-nessus-lab.yaml)**: Ready-to-scan three-host Windows Schema `v1` lab tailored for Nessus credentialed & uncredentialed scans (`win10-wks` at `10.10.0.10`, hardened `win11-corp` on VMware at `10.10.0.11`, and multi-NIC `win2022-app` on AWS EC2 at `10.10.0.12`).
+- **[windows-enterprise.yaml](https://github.com/dustinnoe/simverse/blob/main/examples/scenarios/windows-enterprise.yaml)**: Three-host Windows Schema `v1` enterprise lab covering diverse OS builds, hardware presets, and protocol postures (`win10-wks` at `10.10.0.10`, hardened `win11-corp` on VMware at `10.10.0.11`, and multi-NIC `win2022-app` on AWS EC2 at `10.10.0.12`).
 - **[windows-endpoints.yaml](https://github.com/dustinnoe/simverse/blob/main/examples/scenarios/windows-endpoints.yaml)**: Compact two-host Windows workstation lab (`ws01` and `ws02`) alongside `fw01` and `sw01`.
 
 ```yaml

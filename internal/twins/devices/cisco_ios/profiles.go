@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Cisco OS family constants matching Tenable Nessus detection & ssh_get_info2 handlers.
+// Cisco OS family constants for supported Cisco device profiles.
 const (
 	OSFamilyIOS     = "ios"
 	OSFamilyIOSXE   = "ios_xe"
@@ -46,7 +46,7 @@ type DeviceProfile struct {
 
 var builtinProfiles = map[string]DeviceProfile{
 	// -------------------------------------------------------------------------
-	// Classic Cisco IOS (SSH-2.0-Cisco-1.25 -> cisco_ios_version.nasl #47864)
+	// Classic Cisco IOS (SSH-2.0-Cisco-1.25)
 	// -------------------------------------------------------------------------
 	"ws-c3850-24p": {
 		Name:             "ws-c3850-24p",
@@ -107,7 +107,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco IOS XE (SSH-2.0-Cisco-1.25 -> cisco_ios_xe_version.nasl #67217)
+	// Cisco IOS XE (SSH-2.0-Cisco-1.25)
 	// -------------------------------------------------------------------------
 	"c9300-24p": {
 		Name:             "c9300-24p",
@@ -185,7 +185,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco NX-OS (OpenSSH + Nexus userauth banner -> cisco_nxos_version.nasl #66696)
+	// Cisco NX-OS (OpenSSH + Nexus userauth banner)
 	// -------------------------------------------------------------------------
 	"n9k-c93180yc-fx": {
 		Name:              "n9k-c93180yc-fx",
@@ -229,7 +229,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco ASA (SSH-2.0-Cisco-1.25 + SSL VPN WebUI -> cisco_asa_detect.nasl #182519)
+	// Cisco ASA (SSH-2.0-Cisco-1.25 + SSL VPN WebUI)
 	// -------------------------------------------------------------------------
 	"asa5525": {
 		Name:             "asa5525",
@@ -271,7 +271,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco IOS XR (SSH-2.0-Cisco-2.0 -> cisco_ios_xr_version.nasl #71430)
+	// Cisco IOS XR (SSH-2.0-Cisco-2.0)
 	// -------------------------------------------------------------------------
 	"asr9006": {
 		Name:             "asr9006",
@@ -312,7 +312,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco Firepower Threat Defense (FTD -> cisco_enumerate_firepower.nasl #128052)
+	// Cisco Firepower Threat Defense (FTD)
 	// -------------------------------------------------------------------------
 	"fpr2130": {
 		Name:             "fpr2130",
@@ -355,7 +355,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco SD-WAN / Viptela (userauth banner "viptela" -> cisco_vedge_detect.nasl #141084)
+	// Cisco SD-WAN / Viptela (userauth banner "viptela")
 	// -------------------------------------------------------------------------
 	"vedge-2000": {
 		Name:              "vedge-2000",
@@ -399,7 +399,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco Identity Services Engine (ADE-OS + WebUI -> cisco_ise_detect.nasl #97471)
+	// Cisco Identity Services Engine (ADE-OS + WebUI)
 	// -------------------------------------------------------------------------
 	"ise-3655": {
 		Name:             "ise-3655",
@@ -421,7 +421,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco AsyncOS (ESA / WSA / SMA -> cisco_{esa,wsa,sma}_version.nasl)
+	// Cisco AsyncOS (ESA / WSA / SMA)
 	// -------------------------------------------------------------------------
 	"esa-c390v": {
 		Name:             "esa-c390v",
@@ -478,7 +478,7 @@ var builtinProfiles = map[string]DeviceProfile{
 	},
 
 	// -------------------------------------------------------------------------
-	// Cisco Wireless LAN Controller (AireOS -> cisco_wlc_version.nasl #70122)
+	// Cisco Wireless LAN Controller (AireOS)
 	// -------------------------------------------------------------------------
 	"air-ct5520": {
 		Name:             "air-ct5520",

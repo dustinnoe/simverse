@@ -192,7 +192,7 @@ func (c *smbConn) handleSMBv1Negotiate(ctx context.Context, msg []byte) ([]byte,
 		return resp.Append(out), false
 	}
 
-	// SMBv1-only Negotiate probe (e.g. Nessus smb_nativelanman / smb_versions_enabled):
+	// SMBv1-only Negotiate probe:
 	// When SMBv1 is disabled, close the connection immediately (matching real Windows) so scanners do not hang.
 	if !st.SMB.SMBv1Enabled {
 		return nil, true
@@ -1438,8 +1438,8 @@ func buildWindowsNTLMChallenge(st WindowsState, challenge [8]byte) []byte {
 
 // appendSMB2CreateResponse encodes an exact 88-byte SMB2 CREATE Response (MS-SMB2 §2.2.14)
 // with StructureSize=89 and CreateContextsOffset/Length=0 (no trailing variable byte).
-// Real Windows servers send 88 bytes when no create contexts are present, and Nessus's
-// smb2_create() strictly asserts strlen(data) == 88.
+// Real Windows servers send 88 bytes when no create contexts are present, and strict
+// SMB2 clients assert an exact 88-byte payload length.
 func appendSMB2CreateResponse(dst []byte, r wire.CreateResponse) []byte {
 	const fixed = 88
 	start := len(dst)

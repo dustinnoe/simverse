@@ -18,7 +18,7 @@ type DeviceProfile struct {
 	CloudMode       string // "non-cloud" or "cloud"
 	OperationalMode string // "normal"
 	MultiVsys       string // "off" or "on"
-	SNMPSysDescr    string // Matches real PAN-OS sysDescr and Nessus os_fingerprint_snmp.nasl
+	SNMPSysDescr    string // Matches real PAN-OS SNMP sysDescr format
 	SNMPSysObjectID string // Official PAN-PRODUCTS-MIB OID (.1.3.6.1.4.1.25461.2.3.*)
 	IsPanorama      bool
 	DefaultPorts    int // Number of default data-plane ethernet1/x interfaces (0 on Panorama)

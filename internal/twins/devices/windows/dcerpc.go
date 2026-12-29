@@ -717,7 +717,7 @@ func (s *rpcPipeSession) handleWinreg(ctx context.Context, opnum uint16, stub []
 		w := newNDRWriter()
 		w.writeRPCUnicodeString(name, true)
 		w.writeU32(0)           // lpClassOut ptr = NULL
-		w.writeU32(w.nextRef()) // lpftLastWriteTime ptr != NULL (20-byte trailer expected by MS-RRP/Nessus)
+		w.writeU32(w.nextRef()) // lpftLastWriteTime ptr != NULL (20-byte trailer per MS-RRP)
 		w.writeU32(0)           // dwLowDateTime
 		w.writeU32(0)           // dwHighDateTime
 		w.writeU32(winErrSuccess)
@@ -734,7 +734,7 @@ func (s *rpcPipeSession) handleWinreg(ctx context.Context, opnum uint16, stub []
 			return winregEnumValErr(winErrInvalidHandle), true
 		}
 		idx, _ := r.readU32()
-		// Inspect optional lpData pointer in request: clients like Nessus pass lpData = NULL
+		// Inspect optional lpData pointer in request: MS-RRP clients may pass lpData = NULL
 		// when enumerating value names/types and expect lpData = NULL (4 bytes) in the response.
 		_, _ = r.readRPCUnicodeString() // lpValueNameIn
 		if lpTypePtr, ok := r.readU32(); ok && lpTypePtr != 0 {
@@ -1833,7 +1833,7 @@ func (s *rpcPipeSession) handleSamr(ctx context.Context, opnum uint16, stub []by
 		}
 		return w.bytes(), true
 
-	case 40: // SamrQueryDisplayInformation (0x28) — used by smb_samr_user_enum.nasl
+	case 40: // SamrQueryDisplayInformation (0x28) — paginated domain user enumeration
 		r := newNDRReader(stub)
 		_, _ = r.readContextHandle()
 		_, _ = r.readU32()        // DisplayInformationClass (1 = DomainDisplayUser)
@@ -1850,7 +1850,7 @@ func (s *rpcPipeSession) handleSamr(ctx context.Context, opnum uint16, stub []by
 }
 
 // buildSamrQueryInformationDomainStub encodes SAMPR_DOMAIN_INFO_BUFFER for levels 1, 3, and 12
-// matching MS-SAMR §3.1.5.5.1 and Nessus smb_password_policy.nasl (exact lengths: 36, 20, 32).
+// matching MS-SAMR §3.1.5.5.1 (exact lengths: 36, 20, 32).
 func buildSamrQueryInformationDomainStub(st WindowsState, level uint16) []byte {
 	w := newNDRWriter()
 	w.writeU32(w.nextRef()) // Buffer ptr (offset 0)
@@ -1889,7 +1889,7 @@ func buildSamrQueryInformationDomainStub(st WindowsState, level uint16) []byte {
 		w.writeU32(winErrSuccess)
 
 	case 3: // DomainLogoffInformation (exact 20 bytes)
-		// 0x8000000000000000 => never force logoff (-1 in Nessus convert_time_to_sec)
+		// 0x8000000000000000 => never force logoff (sentinel TIME value in MS-SAMR)
 		w.writeU64(0x8000000000000000)
 		w.writeU32(winErrSuccess)
 
@@ -2087,7 +2087,7 @@ func buildEPMEndpoints(st WindowsState) []epmEndpoint {
 	return eps
 }
 
-// buildEptLookupStub encodes an ept_lookup (opnum 2) response matching C706 / dcetest.nasl.
+// buildEptLookupStub encodes an ept_lookup (opnum 2) response matching DCE 1.1 / C706.
 func buildEptLookupStub(ipStr string, st WindowsState, reqStub []byte) []byte {
 	r := newNDRReader(reqStub)
 	_, _ = r.readU32() // inquiry_type

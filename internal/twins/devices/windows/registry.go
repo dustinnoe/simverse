@@ -305,7 +305,7 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 		setVal(tcpParams, "SearchList", RegSZ, strings.Join(dnsCfg.Search, ","))
 	}
 
-	// 2b. Network Adapters, per-NIC Tcpip Interfaces, and MountedDevices (Nessus 103871, 58181, 63080)
+	// 2b. Network Adapters, per-NIC Tcpip Interfaces, and MountedDevices
 	ifaces := s.effectiveInterfaces(s.IP)
 	const netClassGUID = `{4D36E972-E325-11CE-BFC1-08002BE10318}`
 	for i, nic := range ifaces {
@@ -391,7 +391,7 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 	setVal(lsa, "RunAsPPL", RegDWORD, uint32(0))
 	setVal(lsa, "LsaCfgFlags", RegDWORD, uint32(0))
 
-	// 3b. Pending Reboot & File Rename Operations (Nessus smb_reboot_required.nasl 35453)
+	// 3b. Pending Reboot & File Rename Operations
 	if s.Security.RebootRequired {
 		setVal(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired`,
 			deterministicWinGUID(s.ComputerName+":reboot"), RegDWORD, uint32(1))
@@ -464,7 +464,7 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 		setVal(appKey, "UninstallString", RegSZ, fmt.Sprintf(`MsiExec.exe /X{%s}`, sanitizeKeyPart(sw.Name)))
 
 		// Synthesize vendor-specific Java / OpenJDK / Eclipse Adoptium registry keys
-		// queried by Nessus java_jre_installed_win.nbin / temurin_java_win_installed.nbin / openjdk_win_installed.nbin.
+		// queried by standard Windows software inventory tools.
 		lowName := strings.ToLower(sw.Name)
 		lowPub := strings.ToLower(sw.Publisher)
 		if sw.InstallDir != "" && (strings.Contains(lowName, "openjdk") || strings.Contains(lowName, "jdk") || strings.Contains(lowName, "jre") || strings.Contains(lowName, "java") || strings.Contains(lowPub, "adoptium") || strings.Contains(lowPub, "adoptopenjdk")) {
@@ -511,7 +511,7 @@ func (s *WindowsState) BuildRegistryTree() map[string]*RegKeyNode {
 		setVal(cbsPkg, "InstallTimeLow", RegDWORD, ftLow)
 	}
 
-	// 8. Standard Run keys + scenario startup items (Nessus smb_enum_startup_registry.nasl 58452)
+	// 8. Standard Run keys + scenario startup items
 	ensureKey(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`)
 	ensureKey(`HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`)
 	ensureKey(`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`)

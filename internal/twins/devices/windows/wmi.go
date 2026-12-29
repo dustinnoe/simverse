@@ -228,7 +228,7 @@ func (s *dcomTCPSession) handleWbemExecQuery(ctx context.Context, objUUID [16]by
 }
 
 // handleWbemExecMethod handles IWbemServices::ExecMethod (opnum 24),
-// supporting Win32_Process.Create and StdRegProv.Get*Value (used by Nessus bios_get_info_wmi.nasl).
+// supporting Win32_Process.Create and StdRegProv.Get*Value.
 func (s *dcomTCPSession) handleWbemExecMethod(ctx context.Context, _ [16]byte, stub []byte) []byte {
 	var objPath, methodName string
 	var inStrs map[string]string

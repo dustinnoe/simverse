@@ -75,7 +75,7 @@ func (t *Twin) SetServiceChangeHook(fn func()) {
 }
 
 // DeviceTLSConfig implements core.TLSCertTwin. When tls.appliance_cert is enabled,
-// serves a self-signed Cisco appliance certificate matching Nessus os_fingerprint_sslcert.nasl.
+// serves a self-signed Cisco appliance certificate matching real device TLS identity.
 func (t *Twin) DeviceTLSConfig(fallback *tls.Config) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -121,7 +121,7 @@ func (t *Twin) ensureApplianceCertLocked(st DeviceState) (*tls.Certificate, erro
 	org := "Cisco Systems, Inc."
 	ou := st.Model
 	if st.effectiveOSFamily() == OSFamilyNXOS {
-		// Matches Nessus os_fingerprint_sslcert.nasl Cisco NX-OS fingerprint.
+		// Matches standard Cisco NX-OS self-signed appliance certificate subject fields.
 		cn = "nxos"
 		org = "Cisco Systems Inc."
 		ou = "nsstg"
@@ -397,7 +397,7 @@ func (t *Twin) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	path := r.URL.Path
 
-	// Cisco ASA SSL VPN WebUI (cisco_asa_ssl_vpn_detect.nasl #42796)
+	// Cisco ASA SSL VPN WebUI
 	if st.asaSSLVPNEnabled() && (path == "/+CSCOE+/logon.html" || path == "/+webvpn+/index.html") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Server", "Cisco ASA")
@@ -417,7 +417,7 @@ func (t *Twin) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Cisco ISE WebUI Login & MNT Version API (cisco_ise_webui_detect.nasl #80302)
+	// Cisco ISE WebUI Login & MNT Version API
 	if st.iseWebUIEnabled() {
 		if path == "/admin/login.jsp" || path == "/admin/" || path == "/admin" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -493,7 +493,7 @@ func (t *Twin) HandleSSH(ctx context.Context, conn net.Conn) error {
 	fam := st.effectiveOSFamily()
 	opts := sshserver.ServerOptions{
 		ServerVersion: st.SSH.ServerVersion,
-		// Cisco WLC enumeration plugin uses force_none_auth=TRUE (CSCve45024); allow none auth for WLC.
+		// Cisco WLC AireOS SSH allows none-auth login for controller CLI enumeration (CSCve45024).
 		NoClientAuth: fam == OSFamilyWLC || (st.Username == "" && st.Password == ""),
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 			if st.Username != "" && c.User() != st.Username {
@@ -547,7 +547,7 @@ func (t *Twin) buildSysDescr(st DeviceState) string {
 		return fmt.Sprintf("Cisco NX-OS(tm) nxos, Software (nxos-64), Version %s, RELEASE SOFTWARE Copyright (c) 2002-2024 by Cisco Systems, Inc.\n%s",
 			ver, prof.ChassisDescr)
 	case OSFamilyASA:
-		// os_fingerprint_snmp.nasl matches "^Cisco Adaptive Security Appliance Version ([0-9().]+)$"
+		// Standard Cisco ASA SNMP sysDescr format: "Cisco Adaptive Security Appliance Version <ver>"
 		return fmt.Sprintf("Cisco Adaptive Security Appliance Version %s", ver)
 	case OSFamilyIOSXR:
 		return fmt.Sprintf("Cisco IOS XR Software (%s), Version %s\nCopyright (c) 2013-2024 by Cisco Systems, Inc.",
@@ -561,7 +561,7 @@ func (t *Twin) buildSysDescr(st DeviceState) string {
 	case OSFamilyAsyncOS:
 		return fmt.Sprintf("%s %s AsyncOS Version %s", st.AsyncOSProduct, st.Model, ver)
 	case OSFamilyWLC:
-		// cisco_wlc_version.nasl checks "^Cisco Controller" on 1.3.6.1.2.1.1.1.0
+		// Standard Cisco WLC SNMP sysDescr value on 1.3.6.1.2.1.1.1.0
 		return "Cisco Controller"
 	default:
 		// Classic Cisco IOS (must NOT contain "IOS-XE" or "IOS XE")
@@ -634,7 +634,7 @@ func (t *Twin) buildMIB(st DeviceState) map[string]gosnmp.SnmpPDU {
 			Type:  gosnmp.Integer,
 			Value: len(st.Interfaces),
 		},
-		// ENTITY-MIB (RFC 4133) — used by cisco_wlc_version.nasl (.10.1 version, .13.1 model) & asset inventory.
+		// ENTITY-MIB (RFC 4133) — exposes chassis description, version (.10.1), serial (.11.1), and model (.13.1).
 		"1.3.6.1.2.1.47.1.1.1.1.2.1": {
 			Name:  ".1.3.6.1.2.1.47.1.1.1.1.2.1",
 			Type:  gosnmp.OctetString,
@@ -701,7 +701,7 @@ func (s *iosSession) Banner() string {
 	case OSFamilyIOSXR:
 		return fmt.Sprintf("Cisco IOS XR %s (Simverse Twin %s)", s.host, s.twin.IP())
 	case OSFamilyFTD:
-		// ssh_get_info2_cisco_firepower.static is_cisco_firepower() requires "Cisco Fire Linux OS" in post_login_buffer.
+		// Real Firepower FTD SSH banners include "Cisco Fire Linux OS" in the post-login greeting.
 		return fmt.Sprintf("Copyright 2004-2024, Cisco and/or its affiliates. All rights reserved.\nCisco Fire Linux OS v%s (build %s)\n%s v%s (build %s)",
 			st.effectiveVersion(), st.Build, st.Model, st.effectiveVersion(), st.Build)
 	case OSFamilyViptela:
@@ -709,7 +709,7 @@ func (s *iosSession) Banner() string {
 	case OSFamilyISE:
 		return fmt.Sprintf("Cisco Identity Services Engine (%s)", s.host)
 	case OSFamilyAsyncOS:
-		// ssh_get_info2_cisco_asyncos.static is_asyncos() requires "AsyncOS" in post_login_buffer.
+		// Real Cisco AsyncOS appliances include "AsyncOS" in the post-login greeting.
 		return fmt.Sprintf("Welcome to the %s (AsyncOS %s)", st.AsyncOSProduct, st.effectiveVersion())
 	case OSFamilyWLC:
 		return "Cisco Controller"
@@ -740,7 +740,7 @@ func (s *iosSession) Prompt() string {
 	case OSFamilyAsyncOS:
 		return fmt.Sprintf("%s> ", s.host)
 	case OSFamilyWLC:
-		// ssh_cisco_wlc_enumeration.nasl waits for "\n(Cisco Controller) >$"
+		// Standard Cisco WLC AireOS prompt format.
 		return "(Cisco Controller) >"
 	default:
 		if s.curIface != "" {
@@ -950,8 +950,8 @@ func (s *iosSession) renderShowVersion(ctx context.Context) string {
 		}, "\n")
 
 	case OSFamilyASA:
-		// Note: cisco_asa_detect.nasl matches "Adaptive Security Appliance Software Version ([0-9.\-\(\)]+) " (requires a trailing space!)
-		// and ssh_get_info2_cisco_asa.static extracts model from "Hardware:\s*(?:ASA\s*([^,]+?)?|(\w[^,]+))(?:,|\r\n|$)".
+		// Note: real Cisco ASA `show version` includes a space after the version string and
+		// reports hardware model on a `Hardware: ASA <model>, ...` line.
 		hwModel := st.Model
 		if strings.HasPrefix(hwModel, "ASA") && len(hwModel) > 3 && hwModel[3] >= '0' && hwModel[3] <= '9' {
 			hwModel = "ASA " + hwModel[3:]
@@ -981,7 +981,7 @@ func (s *iosSession) renderShowVersion(ctx context.Context) string {
 
 	default:
 		// Classic Cisco IOS — preserves "Cisco IOS Software, WS-C3850-24P" for complete_test.go
-		// while matching every regex in cisco_ios_version.nasl (version, image, platform, feature set, model, serial).
+		// while exposing standard IOS version, image, platform, feature set, model, and serial fields.
 		return strings.Join([]string{
 			fmt.Sprintf("Cisco IOS Software, %s Software (%s), Version %s, RELEASE SOFTWARE (fc1)", st.Model, st.Image, ver),
 			"Technical Support: http://www.cisco.com/techsupport",
@@ -1005,7 +1005,7 @@ func (s *iosSession) renderShowInventory(ctx context.Context) string {
 	prof := st.effectiveProfile()
 
 	if s.osFamily == OSFamilyASA {
-		// Real Cisco ASA uses mixed-case "Name:" (matched by ssh_get_info2_cisco_asa.static).
+		// Real Cisco ASA `show inventory` uses mixed-case "Name:".
 		return fmt.Sprintf("Name: \"Chassis\", DESCR: \"%s\"\nPID: %s , VID: V01 , SN: %s",
 			prof.ChassisDescr, st.Model, st.Serial)
 	}

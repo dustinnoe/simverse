@@ -73,7 +73,7 @@ type GlobalProtectGateway struct {
 }
 
 // VPNConfig configures IPsec tunnels, IKE gateways, and GlobalProtect gateways
-// reported by PAN-OS CLI configuration queries (including Nessus plugin 142491).
+// reported by PAN-OS CLI configuration queries.
 type VPNConfig struct {
 	IPsecTunnels          []IPsecTunnel          `json:"ipsec_tunnels,omitempty" yaml:"ipsec_tunnels,omitempty"`
 	IKEGateways           []IKEGateway           `json:"ike_gateways,omitempty" yaml:"ike_gateways,omitempty"`
@@ -124,7 +124,7 @@ type SNMPConfig struct {
 // TLSConfig controls TLS certificate presentation on the device's HTTPS listener.
 type TLSConfig struct {
 	// ApplianceCert, when true, presents a self-signed certificate with
-	// O="Palo Alto Networks", OU="Support" (matching Nessus os_fingerprint_sslcert.nasl).
+	// O="Palo Alto Networks", OU="Support".
 	// Defaults to false (uses Simverse Root CA leaf certs).
 	ApplianceCert bool `json:"appliance_cert,omitempty" yaml:"appliance_cert,omitempty"`
 }

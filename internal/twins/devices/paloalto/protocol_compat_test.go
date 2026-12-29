@@ -139,9 +139,9 @@ func snmpGet(t *testing.T, tw *paloalto.Twin, community string, oids ...string) 
 	return pkt
 }
 
-// TestNessus_WebUIDetectAndModelExtraction verifies plugin 71495 (palo_alto_webui_detect.nasl),
-// http_version.nasl (www/panweb), and os_fingerprint_http.nasl.
-func TestNessus_WebUIDetectAndModelExtraction(t *testing.T) {
+// TestPANOS_WebUIDetectAndModelExtraction verifies PAN-OS WebUI redirects,
+// legacy PanWeb server headers, and platform model disclosure.
+func TestPANOS_WebUIDetectAndModelExtraction(t *testing.T) {
 	modelRe := regexp.MustCompile(`"cfg\.platform\.model":"(.*?)"`)
 
 	// 1. Modern PAN-OS 11.1.2-h3: no Server: PanWeb header, title.js redirects to logout.php,
@@ -169,7 +169,7 @@ func TestNessus_WebUIDetectAndModelExtraction(t *testing.T) {
 	rec = httptest.NewRecorder()
 	modern.HandleHTTP(rec, httptest.NewRequest(http.MethodGet, "/php/login.php", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "__LOGIN_PAGE_FOR_PANORAMA_BACKWARD_COMPATIBILITY__") {
-		t.Fatalf("GET /php/login.php missing Nessus 71495 marker: status=%d body=%q", rec.Code, rec.Body.String())
+		t.Fatalf("GET /php/login.php missing expected PAN-OS login page marker: status=%d body=%q", rec.Code, rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
@@ -194,8 +194,8 @@ func TestNessus_WebUIDetectAndModelExtraction(t *testing.T) {
 	}
 }
 
-// TestNessus_WebUIDefaultCreds verifies plugin 71496 (palo_alto_webui_default_creds.nasl).
-func TestNessus_WebUIDefaultCreds(t *testing.T) {
+// TestPANOS_WebUIDefaultCreds verifies the PAN-OS default admin credentials warning on login.
+func TestPANOS_WebUIDefaultCreds(t *testing.T) {
 	postLogin := func(tw *paloalto.Twin, user, pass string) string {
 		form := url.Values{
 			"prot":   {"https:"},
@@ -222,13 +222,13 @@ func TestNessus_WebUIDefaultCreds(t *testing.T) {
 		"password": "admin",
 	})
 	if body := postLogin(vuln, "admin", "admin"); !strings.Contains(body, warning) {
-		t.Fatalf("default-cred twin missing Nessus 71496 warning: %q", body)
+		t.Fatalf("default-cred twin missing default credentials warning: %q", body)
 	}
 }
 
-// TestNessus_XMLAPIVersionDetection verifies plugin 72816 (palo_alto_version.nasl) HTTP path:
+// TestPANOS_XMLAPIVersionDetection verifies the PAN-OS XML API HTTP path:
 // /esp/restapi.esp -> /api/ fallback on PAN-OS 9+, keygen, and <show><system><info></info></system></show>.
-func TestNessus_XMLAPIVersionDetection(t *testing.T) {
+func TestPANOS_XMLAPIVersionDetection(t *testing.T) {
 	type sysResp struct {
 		Status string `xml:"status,attr"`
 		System struct {
@@ -287,9 +287,9 @@ func TestNessus_XMLAPIVersionDetection(t *testing.T) {
 	}
 }
 
-// TestNessus_SSHGetInfo2AndIPEnum verifies ssh_get_info2.inc, ssh_get_info2_panos.static,
-// palo_alto_version.nasl (SSH path), and palo_alto_host_ip_enum.inc.
-func TestNessus_SSHGetInfo2AndIPEnum(t *testing.T) {
+// TestPANOS_SSHSystemInfoAndIPEnum verifies PAN-OS SSH login disclaimer,
+// `show system info`, and interface IP enumeration outputs.
+func TestPANOS_SSHSystemInfoAndIPEnum(t *testing.T) {
 	tw := newTestTwin(t, "fw-ssh", "10.10.0.7", "fw-ssh.net.simverse", map[string]any{
 		"profile": "pa-3420",
 		"version": "11.1.2-h2",
@@ -320,7 +320,7 @@ func TestNessus_SSHGetInfo2AndIPEnum(t *testing.T) {
 		t.Fatalf("missing PAN-OS RFC 4256 keyboard-interactive disclaimer prompt, saw prompts: %v", promptsSeen)
 	}
 
-	// Exact regexes from ssh_get_info2.inc, ssh_get_info2_panos.static, palo_alto_host_ip_enum.inc.
+	// Standard PAN-OS CLI output patterns for model, version, hostname, and interfaces.
 	panosModelRe := regexp.MustCompile(`model: ((PA|pa|VM|vm|M|m)-|Panorama)`)
 	panosVerRe := regexp.MustCompile(`(?i)sw-version: ([0-9.]+(?:-[Hh][0-9]+)?)`)
 	hostnameRe := regexp.MustCompile(`hostname: (.*)\r\n`)
@@ -328,7 +328,7 @@ func TestNessus_SSHGetInfo2AndIPEnum(t *testing.T) {
 	mgmtIPRe := regexp.MustCompile(`Ip address: ([\d.]+)`)
 
 	if !panosModelRe.MatchString(out) {
-		t.Fatalf("output did not match ssh_get_info2 panos_check model regex:\n%s", out)
+		t.Fatalf("output did not match PAN-OS model regex:\n%s", out)
 	}
 	if m := panosVerRe.FindStringSubmatch(out); len(m) != 2 || m[1] != "11.1.2-h2" {
 		t.Fatalf("sw-version regex mismatch: %v", m)
@@ -339,7 +339,7 @@ func TestNessus_SSHGetInfo2AndIPEnum(t *testing.T) {
 	if !strings.Contains(out, "uptime: 32 days, 0:18:47") {
 		t.Fatalf("missing uptime in show system info:\n%s", out)
 	}
-	// Match palo_alto_host_ip_enum.inc line-by-line IPv4 extraction.
+	// Match line-by-line IPv4 extraction from `show interface all`.
 	foundIfaces := make(map[string]string)
 	for _, rawLine := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
 		if m := ifaceIPRe.FindStringSubmatch(rawLine); len(m) >= 4 {
@@ -347,16 +347,16 @@ func TestNessus_SSHGetInfo2AndIPEnum(t *testing.T) {
 		}
 	}
 	if foundIfaces["ethernet1/1"] != "10.10.1.7/24" || foundIfaces["ethernet1/2"] != "198.51.100.7/24" {
-		t.Fatalf("show interface all did not match palo_alto_host_ip_enum line regex: got=%v\nout=\n%s", foundIfaces, out)
+		t.Fatalf("show interface all did not match interface IP line regex: got=%v\nout=\n%s", foundIfaces, out)
 	}
 	if m := mgmtIPRe.FindStringSubmatch(out); len(m) != 2 || m[1] != "10.10.0.7" {
 		t.Fatalf("show interface management did not match Ip address regex: match=%v", m)
 	}
 }
 
-// TestNessus_VPNEnabledDetect verifies plugin 142491 (palo_alto_vpn_enabled_detect.nasl),
-// palo_alto_cmd.inc, and palo_alto_parse.inc.
-func TestNessus_VPNEnabledDetect(t *testing.T) {
+// TestPANOS_VPNConfigOutput verifies IPsec tunnel, IKE gateway, and GlobalProtect
+// gateway configuration output in PAN-OS `set` format.
+func TestPANOS_VPNConfigOutput(t *testing.T) {
 	tw := newTestTwin(t, "fw-vpn", "10.10.0.8", "fw-vpn.net.simverse", map[string]any{
 		"profile": "pa-3420",
 		"vpn": map[string]any{
@@ -399,7 +399,7 @@ func TestNessus_VPNEnabledDetect(t *testing.T) {
 	out, _ := runSSHPTY(t, tw, "admin", "simverse", script)
 	clean := strings.ReplaceAll(out, "\r", "")
 
-	// Exact regexes from palo_alto_parse.inc.
+	// Standard PAN-OS `set` configuration output patterns.
 	tunRe := regexp.MustCompile(`set network tunnel ipsec (.*?) auto-key ike-gateway`)
 	gwRe := regexp.MustCompile(`set network tunnel ipsec Tunnel1 auto-key ike-gateway (.*?)\s*\n`)
 	peerRe := regexp.MustCompile(`set network ike gateway Tunnel1-Gateway peer-address ip (.*?)\s*\n`)
@@ -419,9 +419,9 @@ func TestNessus_VPNEnabledDetect(t *testing.T) {
 	}
 }
 
-// TestNessus_SNMPAndProfiles verifies os_fingerprint_snmp.nasl, PAN-PRODUCTS-MIB sysObjectID,
-// PAN-COMMON-MIB panSys OIDs, and Panorama / PA-7000 / VM-Series CVE gates across profiles.
-func TestNessus_SNMPAndProfiles(t *testing.T) {
+// TestPANOS_SNMPAndProfiles verifies SNMP sysDescr, PAN-PRODUCTS-MIB sysObjectID,
+// PAN-COMMON-MIB panSys OIDs, and Panorama / PA-7000 / VM-Series profile metadata.
+func TestPANOS_SNMPAndProfiles(t *testing.T) {
 	fwSysDescrRe := regexp.MustCompile(`^Palo Alto Networks ([^ ]+) series firewall`)
 	pa7000Re := regexp.MustCompile(`PA-7[0-9][0-9][0-9]($|[^0-9])`)
 
@@ -466,11 +466,11 @@ func TestNessus_SNMPAndProfiles(t *testing.T) {
 
 			if tc.isPanorama {
 				if !strings.Contains(sysDescr, "Palo Alto Networks Panorama") {
-					t.Errorf("Panorama sysDescr %q does not match os_fingerprint_snmp.nasl", sysDescr)
+					t.Errorf("Panorama sysDescr %q does not match expected Panorama SNMP format", sysDescr)
 				}
 			} else {
 				if !fwSysDescrRe.MatchString(sysDescr) {
-					t.Errorf("Firewall sysDescr %q does not match os_fingerprint_snmp.nasl regex", sysDescr)
+					t.Errorf("Firewall sysDescr %q does not match expected PAN-OS SNMP format", sysDescr)
 				}
 			}
 			if sysObjID != tc.wantOID {
@@ -505,9 +505,9 @@ func TestNessus_SNMPAndProfiles(t *testing.T) {
 	}
 }
 
-// TestNessus_TLSApplianceCertAndPortPolicy verifies os_fingerprint_sslcert.nasl
+// TestPANOS_TLSApplianceCertAndPortPolicy verifies self-signed appliance certificates
 // (O="Palo Alto Networks", OU="Support") and dynamic PortPolicyTwin toggles.
-func TestNessus_TLSApplianceCertAndPortPolicy(t *testing.T) {
+func TestPANOS_TLSApplianceCertAndPortPolicy(t *testing.T) {
 	ca, err := core.LoadOrCreateCA(t.TempDir(), "simverse")
 	if err != nil {
 		t.Fatalf("load CA: %v", err)
@@ -551,7 +551,7 @@ func TestNessus_TLSApplianceCertAndPortPolicy(t *testing.T) {
 		t.Fatalf("expected HTTPS and SSH to remain enabled")
 	}
 
-	// Same tlsCfg dynamically serves Palo Alto self-signed appliance cert matching os_fingerprint_sslcert.nasl.
+	// Same tlsCfg dynamically serves Palo Alto self-signed appliance cert.
 	cert, err = tlsCfg.GetCertificate(&tls.ClientHelloInfo{ServerName: "fw-tls.net.simverse"})
 	if err != nil {
 		t.Fatalf("GetCertificate appliance: %v", err)
@@ -564,6 +564,6 @@ func TestNessus_TLSApplianceCertAndPortPolicy(t *testing.T) {
 		len(leaf.Issuer.OrganizationalUnit) != 1 || leaf.Issuer.OrganizationalUnit[0] != "Support" ||
 		len(leaf.Subject.Organization) != 1 || leaf.Subject.Organization[0] != "Palo Alto Networks" ||
 		len(leaf.Subject.OrganizationalUnit) != 1 || leaf.Subject.OrganizationalUnit[0] != "Support" {
-		t.Fatalf("appliance cert does not match os_fingerprint_sslcert.nasl: issuer=%v subject=%v", leaf.Issuer, leaf.Subject)
+		t.Fatalf("appliance cert does not match expected Palo Alto Networks subject/issuer: issuer=%v subject=%v", leaf.Issuer, leaf.Subject)
 	}
 }
