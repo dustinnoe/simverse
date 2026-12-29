@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +31,55 @@ ROOT = Path(__file__).resolve().parent.parent
 LANDING_DIR = ROOT / "landing"
 SITE_DIR = ROOT / "site"
 DOCS_OUT_DIR = SITE_DIR / "docs"
+DEFAULT_RELEASE_TAG = "v0.1.0-alpha.3"
+RELEASE_URL_BASE = "https://github.com/dustinnoe/simverse/releases/tag/"
+
+
+def detect_release_tag() -> str:
+    """Resolve the latest v* git tag (or SIMVERSE_RELEASE_TAG override) for build-time fallback."""
+    override = os.environ.get("SIMVERSE_RELEASE_TAG", "").strip()
+    if override:
+        return override
+    try:
+        proc = subprocess.run(
+            ["git", "tag", "-l", "v*", "--sort=-v:refname"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                tag = line.strip()
+                if tag:
+                    return tag
+    except OSError:
+        pass
+    return DEFAULT_RELEASE_TAG
+
+
+def stamp_release_tag(index_path: Path, tag: str) -> None:
+    """Stamp the detected release tag as the built-in fallback in site/index.html."""
+    html = index_path.read_text(encoding="utf-8")
+    # Update <meta name="simverse-release" content="...">
+    html = re.sub(
+        r'(<meta\s+name="simverse-release"\s+content=")([^"]*)(")',
+        rf"\g<1>{tag}\g<3>",
+        html,
+    )
+    # Update elements carrying data-release-tag text (e.g., <a ... data-release-tag>v0.1.0-alpha.3</a>)
+    html = re.sub(
+        r'(<[a-zA-Z0-9]+\b[^>]*\bdata-release-tag\b[^>]*>)([^<]*)(</[a-zA-Z0-9]+>)',
+        rf"\g<1>{tag}\g<3>",
+        html,
+    )
+    # Update release links carrying data-release-link
+    html = re.sub(
+        r'(<a\b[^>]*\bdata-release-link\b[^>]*\bhref=")([^"]*)(")',
+        rf"\g<1>{RELEASE_URL_BASE}{tag}\g<3>",
+        html,
+    )
+    index_path.write_text(html, encoding="utf-8")
 
 
 def find_zensical() -> list[str]:
@@ -68,6 +119,12 @@ def copy_landing() -> None:
             shutil.copytree(src, dst, dirs_exist_ok=True)
         else:
             shutil.copy2(src, dst)
+
+    release_tag = detect_release_tag()
+    index_dst = SITE_DIR / "index.html"
+    if index_dst.is_file():
+        stamp_release_tag(index_dst, release_tag)
+        print(f"Stamped landing fallback release tag: {release_tag}")
 
 
 def build_docs() -> None:

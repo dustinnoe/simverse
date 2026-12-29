@@ -20,6 +20,8 @@ on:
       - "requirements-docs.txt"
       - "scripts/**"
       - ".github/workflows/docs.yml"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -35,6 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -49,7 +53,7 @@ jobs:
           python scripts/build_site.py
 
       - name: Upload built site artifact
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: simverse-site
@@ -60,7 +64,7 @@ jobs:
     name: Deploy to simverse.dev (Cloudflare Pages)
     runs-on: ubuntu-latest
     needs: validate-docs
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
 

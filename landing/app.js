@@ -1,6 +1,89 @@
-/* Simverse Interactive Cyber-Range Simulator & Landing Script */
+/* Simverse Interactive Cyber-Range Simulator, Live Release Sync & Landing Script */
 (() => {
   "use strict";
+
+  // ---------------------------------------------------------
+  // 0. Automatic Latest Pre-Release / Release Tag Sync (GitHub API)
+  // ---------------------------------------------------------
+  const GITHUB_REPO = "dustinnoe/simverse";
+  const RELEASE_CACHE_KEY = "simverse_latest_release_v1";
+  const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+  function applyReleaseTag(tag, htmlUrl) {
+    if (!tag || typeof tag !== "string") return;
+    const cleanTag = tag.trim();
+    if (!cleanTag) return;
+    const targetUrl = htmlUrl || `https://github.com/${GITHUB_REPO}/releases/tag/${encodeURIComponent(cleanTag)}`;
+
+    document.querySelectorAll("[data-release-tag]").forEach(el => {
+      el.textContent = cleanTag;
+    });
+    document.querySelectorAll("[data-release-link]").forEach(el => {
+      el.setAttribute("href", targetUrl);
+    });
+    const meta = document.querySelector('meta[name="simverse-release"]');
+    if (meta) meta.setAttribute("content", cleanTag);
+  }
+
+  async function syncLatestReleaseTag() {
+    // 1. Check sessionStorage cache first to stay polite to GitHub unauthenticated rate limits
+    try {
+      const raw = sessionStorage.getItem(RELEASE_CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached && cached.tag && Date.now() - cached.ts < RELEASE_CACHE_TTL_MS) {
+          applyReleaseTag(cached.tag, cached.url);
+          return;
+        }
+      }
+    } catch {
+      // sessionStorage may be unavailable in private/sandboxed contexts
+    }
+
+    // 2. Query GitHub Releases (?per_page=1 includes pre-releases, unlike /releases/latest)
+    try {
+      let tag = "";
+      let url = "";
+
+      const relResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=1`, {
+        headers: { Accept: "application/vnd.github+json" }
+      });
+      if (relResp.ok) {
+        const releases = await relResp.json();
+        if (Array.isArray(releases) && releases.length > 0 && releases[0].tag_name) {
+          tag = releases[0].tag_name;
+          url = releases[0].html_url || "";
+        }
+      }
+
+      // Fallback to tags endpoint if no release objects were returned
+      if (!tag) {
+        const tagResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/tags?per_page=1`, {
+          headers: { Accept: "application/vnd.github+json" }
+        });
+        if (tagResp.ok) {
+          const tags = await tagResp.json();
+          if (Array.isArray(tags) && tags.length > 0 && tags[0].name) {
+            tag = tags[0].name;
+            url = `https://github.com/${GITHUB_REPO}/releases/tag/${encodeURIComponent(tag)}`;
+          }
+        }
+      }
+
+      if (tag) {
+        applyReleaseTag(tag, url);
+        try {
+          sessionStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ tag, url, ts: Date.now() }));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    } catch {
+      // Offline or rate-limited: keep the build-stamped fallback tag in index.html
+    }
+  }
+
+  syncLatestReleaseTag();
 
   // ---------------------------------------------------------
   // 1. Tactical Blueprint Canvas (Subtle Packet Traces)
@@ -68,7 +151,7 @@
   const NODES = {
     soar:   { id: "soar",   title: "SOAR Client",   sub: "playbook / curl / ssh", x: 35,  y: 180, w: 138, h: 68, kind: "client", metric: "Playbook Ready" },
     dns:    { id: "dns",    title: "Split-DNS + CA", sub: "*.simverse :53",       x: 225, y: 80,  w: 150, h: 68, kind: "core",   metric: "ECDSA P-256" },
-    wg:     { id: "wg",     title: "WireGuard TUN",  sub: "10.10.0.0/16 :51820",  x: 225, y: 280, w: 150, h: 68, kind: "core",   metric: "gVisor netstack" },
+    wg:     { id: "wg",     title: "TUN / WireGuard", sub: "10.10.0.0/16 L3/L2",  x: 225, y: 280, w: 150, h: 68, kind: "core",   metric: "gVisor netstack" },
     github: { id: "github", title: "GitHub Twin",    sub: "github.simverse",      x: 445, y: 36,  w: 158, h: 62, kind: "saas",   metric: "PAT: ACTIVE" },
     jira:   { id: "jira",   title: "Jira Twin",      sub: "jira.simverse",        x: 445, y: 112, w: 158, h: 62, kind: "saas",   metric: "SEC-404: To Do" },
     slack:  { id: "slack",  title: "Slack Twin",     sub: "slack.simverse",       x: 445, y: 188, w: 158, h: 62, kind: "saas",   metric: "#secops: 1 msg" },
@@ -86,14 +169,14 @@
   ];
 
   const NODE_DETAILS = {
-    soar:   { Endpoint: "Host Workstation / CI Runner", DNS: "Windows NRPT (.simverse -> 127.0.0.1)", Trust: "SSL_CERT_FILE=simverse-ca.pem", Tunnel: "simverse-wg.conf (10.10.0.0/16)" },
-    dns:    { Protocol: "UDP/TCP :53 (miekg/dns)", TLS: "Auto Root CA + Dynamic SNI Leaf Certs", SaaS: "*.simverse -> 127.0.0.1", Devices: "fw01.net.simverse -> 10.10.0.1" },
-    wg:     { Stack: "wireguard-go + gVisor netstack", Listen: "UDP :51820", CIDR: "10.10.0.0/16", Fallback: "127.0.0.1:22000+ when NET_ADMIN absent" },
+    soar:   { Endpoint: "Host Workstation / CI Runner", DNS: "Windows NRPT (.simverse -> 127.0.0.1)", Trust: "SSL_CERT_FILE=simverse-ca.pem", Tunnel: "Direct Local TUN (-enable-tun) or WireGuard" },
+    dns:    { Protocol: "UDP/TCP :53 (miekg/dns)", TLS: "Auto Root CA + Dynamic SNI + Appliance Certs", SaaS: "*.simverse -> 127.0.0.1", Reverse: "in-addr.arpa PTR for all hops & devices" },
+    wg:     { Stack: "Direct Local TUN or wireguard-go + gVisor", Topology: "Userspace L3/L2 forwarding, TTL & FIFO latency", CIDR: "10.10.0.0/16", Fallback: "127.0.0.1:22000+ when unprivileged" },
     github: { Host: "https://github.simverse", APIs: "Repos, Issues, PRs, Tokens, Webhooks", Seed: "acme/payments-api + tok-leaked-42", Store: "twin_records (github)" },
     jira:   { Host: "https://jira.simverse", APIs: "Projects, Issues, Transitions, JQL", Seed: "SEC-404 (P1 Critical)", Store: "twin_records (jira)" },
     slack:  { Host: "https://slack.simverse", APIs: "conversations.*, chat.*, admin.users.revoke", Seed: "#secops, U00000099", Store: "twin_records (slack)" },
-    fw01:   { IP: "10.10.0.1 (fw01.net.simverse)", Protocols: "PAN-OS XML API (:443) + SSH (:22)", Sync: "Shared candidate/running rule store", Vendor: "PA-3420 / PAN-OS 11.1.2-h3" },
-    sw01:   { IP: "10.10.0.2 (sw01.net.simverse)", Protocols: "Cisco IOS SSH (:22) + SNMPv2c (:161)", Sync: "SSH shutdown updates live ifAdminStatus", Vendor: "WS-C3850-24P / IOS 15.2(7)E8" },
+    fw01:   { IP: "10.10.0.1 (fw01.net.simverse)", Protocols: "PAN-OS XML API (:443), SSH (:22), SNMP (:161)", Sync: "Shared candidate/running rule store", Profiles: "22 profiles (PA, VM-Series, Panorama, WF)" },
+    sw01:   { IP: "10.10.0.2 (sw01.net.simverse)", Protocols: "Cisco SSH (:22), SNMPv1/v2c (:161), WebUI", Sync: "SSH shutdown updates live ifAdminStatus", Profiles: "10 OS families, 22 profiles (IOS to WLC)" },
     store:  { Default: "sqlite:///var/lib/simverse/state.db", Scale: "postgres://user:pass@db:5432/simverse", Features: "UUIDv7 PKs, Audit Log, Atomic Snapshots", Admin: "POST /_admin/snapshot & /_admin/rollback" }
   };
 
@@ -209,11 +292,6 @@
     return n;
   }
 
-  function centerOf(id) {
-    const n = NODES[id];
-    return { x: n.x + n.w / 2, y: n.y + n.h / 2 };
-  }
-
   function linkPath(aId, bId) {
     const a = NODES[aId], b = NODES[bId];
     const x1 = a.x + a.w, y1 = a.y + a.h / 2;
@@ -265,7 +343,7 @@
 
       g.addEventListener("click", () => {
         selectedNode = n.id;
-        document.querySelectorAll(".topo-node").forEach(el => el.classList.remove("selected"));
+        document.querySelectorAll(".topo-node").forEach(node => node.classList.remove("selected"));
         g.classList.add("selected");
         renderNodeInspector(n.id);
       });
@@ -486,8 +564,229 @@
   });
 
   // ---------------------------------------------------------
-  // 3. Code Compare & Quickstart Snippets
+  // 3. Twin Fleet Category Filter
   // ---------------------------------------------------------
+  document.querySelectorAll("[data-twin-filter]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const filter = btn.dataset.twinFilter;
+      document.querySelectorAll("[data-twin-filter]").forEach(b => {
+        b.classList.remove("active");
+        b.setAttribute("aria-selected", "false");
+      });
+      btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
+
+      document.querySelectorAll("#twin-grid .twin-card").forEach(card => {
+        const cat = card.dataset.category;
+        const show = filter === "all" || cat === filter || cat === "all-always";
+        card.style.display = show ? "" : "none";
+      });
+    });
+  });
+
+  // ---------------------------------------------------------
+  // 4. Interactive Enterprise Multi-Hop Topology & Traceroute Explorer
+  // ---------------------------------------------------------
+  const TRACE_PROFILES = {
+    dmz: {
+      dstName: "web-dmz01.dmz.simverse",
+      dstIP: "10.10.10.20",
+      vlan: "VLAN 10 (dmz)",
+      initTTL: "64 (Linux / Ubuntu 24.04)",
+      hops: [
+        { name: "fw-edge01", role: "L3 FW", vendor: "Palo Alto", ip: "10.10.254.1", ptr: "fw-edge01.net.simverse", ttlDec: true, rtt: 1.1 },
+        { name: "sw-dmz01",  role: "L2 SW", vendor: "Cisco IOS", ip: "VLAN 10",     ptr: "transparent L2 switch",  ttlDec: false, rtt: 0.3 },
+        { name: "web-dmz01", role: "HOST",  vendor: "Linux v1",  ip: "10.10.10.20", ptr: "web-dmz01.dmz.simverse", ttlDec: true, rtt: 1.7 }
+      ],
+      note: "Traffic enters fw-edge01, traverses sw-dmz01 transparently at L2 (TTL unchanged), and reaches web-dmz01 in 2 L3 hops."
+    },
+    corp: {
+      dstName: "ws-corp01.corp.simverse",
+      dstIP: "10.10.20.20",
+      vlan: "VLAN 20 (corp-lan)",
+      initTTL: "128 (Windows 11)",
+      hops: [
+        { name: "fw-edge01",  role: "L3 FW",  vendor: "Palo Alto", ip: "10.10.254.1", ptr: "fw-edge01.net.simverse",  ttlDec: true, rtt: 1.0 },
+        { name: "rtr-core01", role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.2", ptr: "rtr-core01.net.simverse", ttlDec: true, rtt: 3.1 },
+        { name: "rtr-hq01",   role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.6", ptr: "rtr-hq01.net.simverse",   ttlDec: true, rtt: 5.2 },
+        { name: "sw-corp01",  role: "L2 SW",  vendor: "Cisco IOS", ip: "VLAN 20",     ptr: "transparent L2 switch",   ttlDec: false, rtt: 0.3 },
+        { name: "ws-corp01",  role: "HOST",   vendor: "Windows v1", ip: "10.10.20.20", ptr: "ws-corp01.corp.simverse", ttlDec: true, rtt: 6.1 }
+      ],
+      note: "Windows endpoints stamp replies with initial TTL 128 before decrementing across return hops, matching real Windows OS fingerprinting."
+    },
+    db: {
+      dstName: "db01.prod.simverse",
+      dstIP: "10.10.40.20",
+      vlan: "VLAN 40 (prod-db)",
+      initTTL: "64 (Linux / RHEL 9)",
+      hops: [
+        { name: "fw-edge01",  role: "L3 FW",  vendor: "Palo Alto", ip: "10.10.254.1",  ptr: "fw-edge01.net.simverse",  ttlDec: true, rtt: 1.0 },
+        { name: "rtr-core01", role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.2",  ptr: "rtr-core01.net.simverse", ttlDec: true, rtt: 3.1 },
+        { name: "fw-dc01",    role: "L3 FW",  vendor: "Fortinet",  ip: "10.10.250.10", ptr: "fw-dc01.net.simverse",    ttlDec: true, rtt: 4.9 },
+        { name: "rtr-dc01",   role: "L3 RTR", vendor: "Juniper",   ip: "10.10.250.14", ptr: "rtr-dc01.net.simverse",   ttlDec: true, rtt: 6.2 },
+        { name: "sw-db01",    role: "L2 SW",  vendor: "Arista EOS", ip: "VLAN 40",     ptr: "transparent L2 switch",   ttlDec: false, rtt: 0.2 },
+        { name: "db01",       role: "HOST",   vendor: "Linux v1",  ip: "10.10.40.20",  ptr: "db01.prod.simverse",      ttlDec: true, rtt: 7.0 }
+      ],
+      note: "Traverses a multi-vendor spine: Palo Alto edge firewall -> Cisco core -> Fortinet DC firewall -> Juniper DC router -> Arista L2 switch -> RHEL 9 DB host."
+    },
+    branch: {
+      dstName: "ws-branch01.branch.simverse",
+      dstIP: "10.10.50.20",
+      vlan: "VLAN 50 (branch-west)",
+      initTTL: "128 (Windows 10)",
+      hops: [
+        { name: "fw-edge01",    role: "L3 FW",  vendor: "Palo Alto", ip: "10.10.254.1",  ptr: "fw-edge01.net.simverse",    ttlDec: true, rtt: 1.0 },
+        { name: "rtr-core01",   role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.2",  ptr: "rtr-core01.net.simverse",   ttlDec: true, rtt: 3.1 },
+        { name: "rtr-wan01",    role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.18", ptr: "rtr-wan01.net.simverse",    ttlDec: true, rtt: 5.4 },
+        { name: "rtr-branch01", role: "L3 RTR", vendor: "Juniper",   ip: "10.10.250.22", ptr: "rtr-branch01.net.simverse", ttlDec: true, rtt: 29.8 },
+        { name: "sw-branch01",  role: "L2 SW",  vendor: "HPE Aruba", ip: "VLAN 50",      ptr: "transparent L2 switch",     ttlDec: false, rtt: 0.5 },
+        { name: "ws-branch01",  role: "HOST",   vendor: "Windows v1", ip: "10.10.50.20", ptr: "ws-branch01.branch.simverse", ttlDec: true, rtt: 31.4 }
+      ],
+      failoverHops: [
+        { name: "fw-edge01",    role: "L3 FW",  vendor: "Palo Alto", ip: "10.10.254.1",  ptr: "fw-edge01.net.simverse",    ttlDec: true, rtt: 1.0 },
+        { name: "rtr-core01",   role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.2",  ptr: "rtr-core01.net.simverse",   ttlDec: true, rtt: 3.1 },
+        { name: "rtr-hq01",     role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.6",  ptr: "rtr-hq01.net.simverse",     ttlDec: true, rtt: 5.2, backup: true },
+        { name: "rtr-wan01",    role: "L3 RTR", vendor: "Cisco IOS", ip: "10.10.250.26", ptr: "rtr-wan01.net.simverse",    ttlDec: true, rtt: 14.8, backup: true },
+        { name: "rtr-branch01", role: "L3 RTR", vendor: "Juniper",   ip: "10.10.250.22", ptr: "rtr-branch01.net.simverse", ttlDec: true, rtt: 39.2 },
+        { name: "sw-branch01",  role: "L2 SW",  vendor: "HPE Aruba", ip: "VLAN 50",      ptr: "transparent L2 switch",     ttlDec: false, rtt: 0.5 },
+        { name: "ws-branch01",  role: "HOST",   vendor: "Windows v1", ip: "10.10.50.20", ptr: "ws-branch01.branch.simverse", ttlDec: true, rtt: 40.9 }
+      ],
+      note: "Primary WAN path uses core-to-wan (cost 10). Toggle 'Down Link: core-to-wan' to watch Simverse recompute FIBs and fail over through rtr-hq01 (cost 100).",
+      failoverNote: "FAILOVER ACTIVE: PATCH /_admin/network/links/core-to-wan {\"state\":\"down\"} triggered automatic weighted shortest-path rerouting via rtr-hq01 <-> rtr-wan01 (10.10.250.24/30, cost 100)."
+    }
+  };
+
+  let activeTrace = "db";
+  const hopTrack = document.getElementById("hop-track");
+  const traceOutput = document.getElementById("trace-output");
+  const traceSummaryRoute = document.getElementById("trace-summary-route");
+  const traceSummaryTTL = document.getElementById("trace-summary-ttl");
+  const traceNote = document.getElementById("trace-note");
+  const topoFailover = document.getElementById("topo-failover");
+  const topoLatency = document.getElementById("topo-latency");
+
+  function renderTraceExplorer() {
+    const prof = TRACE_PROFILES[activeTrace];
+    if (!prof || !hopTrack) return;
+
+    const useFailover = Boolean(topoFailover.checked && prof.failoverHops);
+    const hops = useFailover ? prof.failoverHops : prof.hops;
+    const withLatency = topoLatency.checked;
+
+    const l3Count = hops.filter(h => h.ttlDec).length;
+    const l2Count = hops.filter(h => !h.ttlDec).length;
+    traceSummaryRoute.textContent = `${l3Count} L3 HOPS · ${l2Count} L2 SWITCH · ${prof.vlan}` + (useFailover ? " · BACKUP WAN" : "");
+    traceSummaryTTL.textContent = `ENDPOINT INIT TTL: ${prof.initTTL}`;
+    traceNote.textContent = useFailover ? prof.failoverNote : prof.note;
+
+    hopTrack.innerHTML = "";
+    hops.forEach((hop, idx) => {
+      const card = document.createElement("div");
+      card.className = "hop-node" + (!hop.ttlDec ? " hop-l2" : "") + (hop.backup ? " hop-backup" : "") + (hop.role === "HOST" ? " hop-dst" : "");
+      card.innerHTML = `
+        <div class="hop-role">${hop.role} &middot; ${hop.vendor}</div>
+        <div class="hop-name">${hop.name}</div>
+        <div class="hop-ip mono">${hop.ip}</div>
+      `;
+      hopTrack.appendChild(card);
+
+      if (idx < hops.length - 1) {
+        const arrow = document.createElement("div");
+        arrow.className = "hop-arrow" + (hop.backup ? " hop-arrow-backup" : "");
+        arrow.setAttribute("aria-hidden", "true");
+        arrow.textContent = "→";
+        hopTrack.appendChild(arrow);
+      }
+    });
+
+    const lines = [];
+    if (useFailover) {
+      lines.push(`# Cut primary transit link via Control Plane:`);
+      lines.push(`$ curl -s -X PATCH http://127.0.0.1:9090/_admin/network/links/core-to-wan -d '{"state":"down"}'`);
+      lines.push(`{"id":"core-to-wan","state":"down","fibs_recomputed":true}\n`);
+    }
+    if (!withLatency) {
+      lines.push(`# Zero-delay mode enabled (POST /_admin/network/latency {"enabled":false}):`);
+    }
+    lines.push(`$ traceroute ${prof.dstIP}`);
+    lines.push(`traceroute to ${prof.dstName} (${prof.dstIP}), 30 hops max, 60 byte packets`);
+
+    let hopNum = 1;
+    for (const h of hops) {
+      if (!h.ttlDec) continue;
+      const r1 = withLatency ? h.rtt.toFixed(1) : "0.1";
+      const r2 = withLatency ? (h.rtt + 0.1).toFixed(1) : "0.1";
+      const r3 = withLatency ? Math.max(0.2, h.rtt - 0.1).toFixed(1) : "0.1";
+      const marker = h.backup ? "  [backup cost=100]" : "";
+      lines.push(` ${hopNum}  ${h.ptr} (${h.ip})  ${r1} ms  ${r2} ms  ${r3} ms${marker}`);
+      hopNum++;
+    }
+    traceOutput.textContent = lines.join("\n");
+  }
+
+  document.querySelectorAll("[data-trace]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-trace]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeTrace = btn.dataset.trace;
+      renderTraceExplorer();
+    });
+  });
+
+  if (topoFailover) {
+    topoFailover.addEventListener("change", () => {
+      if (topoFailover.checked && activeTrace !== "branch") {
+        activeTrace = "branch";
+        document.querySelectorAll("[data-trace]").forEach(b => {
+          b.classList.toggle("active", b.dataset.trace === "branch");
+        });
+      }
+      renderTraceExplorer();
+    });
+  }
+  if (topoLatency) {
+    topoLatency.addEventListener("change", renderTraceExplorer);
+  }
+  renderTraceExplorer();
+
+  // ---------------------------------------------------------
+  // 5. Code Compare & Quickstart Snippets
+  // ---------------------------------------------------------
+  const YAML_TOPOLOGY = `name: enterprise-network
+reset_first: true
+prune_devices: true
+
+network:
+  latency: { enabled: true, scale: 1.0, default_hop_ms: 0.5 }
+  ingress: { device: fw-edge01, interface: ethernet1/1, ip: 10.10.254.1/24 }
+  routing: { mode: auto }
+
+  subnets:
+    - id: dmz
+      cidr: 10.10.10.0/24
+      vlan: 10
+      gateway: { device: fw-edge01, interface: ethernet1/3, ip: 10.10.10.1 }
+      switch:  { device: sw-dmz01, uplink_port: GigabitEthernet1/0/1, latency_ms: 0.3 }
+    - id: prod-db
+      cidr: 10.10.40.0/24
+      vlan: 40
+      gateway: { device: rtr-dc01, interface: GigabitEthernet0/0/2, ip: 10.10.40.1 }
+      switch:  { device: sw-db01, uplink_port: Ethernet1/1, latency_ms: 0.2 }
+
+  links:
+    - id: core-to-wan
+      cidr: 10.10.250.16/30
+      a: { device: rtr-core01, interface: Gi0/0/3, ip: 10.10.250.17 }
+      b: { device: rtr-wan01,  interface: Gi0/0/0, ip: 10.10.250.18 }
+      latency_ms: 1.0
+      cost: 10
+    - id: hq-to-wan-backup
+      cidr: 10.10.250.24/30
+      a: { device: rtr-hq01,  interface: Gi0/0/2, ip: 10.10.250.25 }
+      b: { device: rtr-wan01, interface: Gi0/0/2, ip: 10.10.250.26 }
+      latency_ms: 4.5
+      cost: 100`;
+
   const YAML_SCENARIO = `name: incident-response-leaked-pat
 reset_first: true
 
@@ -521,6 +820,7 @@ devices:
     hostname: sw01.net.simverse`;
 
   const LEFT_SNIPPETS = {
+    topology: YAML_TOPOLOGY,
     scenario: YAML_SCENARIO,
     interfaces: `// SaaSTwin handles HTTP/HTTPS traffic routed by Host/SNI.
 type SaaSTwin interface {
@@ -536,41 +836,43 @@ type DeviceTwin interface {
     ID() string
     Vendor() string
     IP() netip.Addr
-    Hostname() string // Registered in embedded DNS
+    Hostname() string // Registered in embedded DNS (+ PTR)
     HandleSSH(ctx context.Context, conn net.Conn) error
     HandleSNMP(ctx context.Context, pdu []byte) ([]byte, error)
     HandleHTTP(w http.ResponseWriter, r *http.Request)
 }`,
     compose: `services:
   simverse:
-    build: .
+    image: ghcr.io/dustinnoe/simverse:alpha
     container_name: simversed
     cap_add: [NET_ADMIN]
     ports:
       - "80:8080"           # HTTP SaaS twins
       - "443:8443"          # HTTPS SaaS twins (Dynamic CA)
       - "9090:9090"         # /_admin control plane
-      - "53:53/udp"         # Embedded *.simverse DNS
+      - "53:53/udp"         # Embedded *.simverse DNS + PTR
       - "51820:51820/udp"   # WireGuard 10.10.0.0/16
     environment:
       - SIMVERSE_TLD=simverse
       - SIMVERSE_DEVICE_CIDR=10.10.0.0/16
       - SIMVERSE_DSN=sqlite:///var/lib/simverse/state.db
-      - SIMVERSE_SCENARIO=/etc/simverse/scenarios/examples/default.yaml`
+      - SIMVERSE_SCENARIO=/etc/simverse/scenarios/examples/enterprise-network.yaml`
   };
 
   const RIGHT_SNIPPETS = {
     admin: `# Control Plane API (:9090 or https://admin.simverse)
-GET    /_admin/health          # Status, dialect, twin counts
-GET    /_admin/twins           # Hostnames, IPs & fallback ports
-POST   /_admin/seed            # Load YAML/JSON scenario
-POST   /_admin/reset           # Wipe all twins back to baseline
-POST   /_admin/faults          # Inject latency, 429/500, or drops
-POST   /_admin/snapshot        # Save deterministic state checkpoint
-POST   /_admin/rollback        # Restore named snapshot atomically
-GET    /_admin/audit?twin=jira # Assert on recorded requests
-GET    /_admin/ca.pem          # Download auto-generated Root CA
-GET    /_admin/wg-client.conf  # Download WireGuard profile`,
+GET    /_admin/health                # Version, TUN/WG status, twin counts
+GET    /_admin/twins                 # Hostnames, IPs & fallback ports
+POST   /_admin/twins/devices         # Hot-load a device twin at runtime
+DELETE /_admin/twins/devices/{id}    # Cleanly unload IP, routes & state
+POST   /_admin/seed                  # Load YAML/JSON scenario & topology
+GET    /_admin/network               # Inspect subnets, links & device FIBs
+GET    /_admin/network/trace?dst=IP  # Deterministic hop-by-hop path trace
+PATCH  /_admin/network/links/{id}    # Cut/restore link & recompute FIBs
+POST   /_admin/network/latency       # Toggle or scale FIFO link latency
+POST   /_admin/faults                # Inject latency, 429/500, or drops
+POST   /_admin/snapshot | /rollback  # Atomic cross-twin checkpoints
+GET    /_admin/audit?twin=fw01       # Assert on recorded traffic`,
     wg: `# Generated automatically by GET /_admin/wg-client.conf
 [Interface]
 PrivateKey = <auto-generated-curve25519-client-key>
@@ -581,42 +883,47 @@ PublicKey = <simversed-server-pubkey>
 Endpoint = 127.0.0.1:51820
 AllowedIPs = 10.10.0.0/16
 PersistentKeepalive = 25`,
-    verify: `# 1. Revoke a leaked PAT against github.simverse
-curl --cacert simverse-ca.pem -X POST \\
-  https://github.simverse/applications/tokens/revoke \\
-  -d '{"id":"tok-leaked-42"}'
+    verify: `# 1. Traverse the 5-subnet routed enterprise topology
+traceroute 10.10.40.20
 
-# 2. Push & commit PAN-OS deny rule, then verify over SSH
-ssh admin@10.10.0.1 "show running security-policy"
+# 2. Cut primary WAN link and verify automatic failover
+curl -s -X PATCH http://127.0.0.1:9090/_admin/network/links/core-to-wan \\
+  -d '{"state":"down"}'
+traceroute 10.10.50.20
 
-# 3. Shut down switch port via SSH and verify via SNMPv2c
+# 3. Inspect a Windows twin over SMB / WMI or a Cisco switch over SSH + SNMP
 ssh admin@10.10.0.2 "conf t; interface GigabitEthernet1/0/2; shutdown"
 snmpget -v2c -c public 10.10.0.2 .1.3.6.1.2.1.2.2.1.7.2`
   };
 
   const QS_SNIPPETS = {
-    docker: `# Pull & start the prebuilt container from GHCR (or build locally with docker compose up --build -d)
+    docker: `# Option A — Pull & start the prebuilt container from GHCR
 docker compose -f docker-compose.release.yml up -d
 
-# Inspect version, registered SaaS twins, and network devices
-curl http://127.0.0.1:9090/_admin/health
-curl http://127.0.0.1:9090/_admin/twins`,
+# Option B — Native binary with Direct Local TUN (no WireGuard client needed; run elevated)
+./simversed -enable-tun -scenario examples/scenarios/enterprise-network.yaml
+
+# Inspect version, TUN/WireGuard status, and active twins
+curl http://127.0.0.1:9090/_admin/health`,
     windows: `# Run in elevated PowerShell to route ONLY *.simverse to Simverse
 .\\scripts\\onboard-windows.ps1 -ServerIP 127.0.0.1 -TLD simverse
 
 # Trust the auto-generated Root CA for CLI tools / Python / Go
 $env:SSL_CERT_FILE = "$PWD\\simverse-ca.pem"`,
-    wireguard: `# Download the embedded WireGuard profile for 10.10.0.0/16
+    wireguard: `# Option A — Direct Local OS TUN (Wintun / /dev/net/tun / utun):
+# Just pass -enable-tun to simversed; 10.10.0.0/16 is routed directly with zero client setup!
+
+# Option B — Embedded WireGuard (ideal for Docker Desktop or remote cloud VMs):
 curl http://127.0.0.1:9090/_admin/wg-client.conf -o simverse-wg.conf
+# Import simverse-wg.conf in WireGuard, then reach any device or subnet directly:
+traceroute 10.10.40.20
+ssh admin@10.10.1.10 "show version"`,
+    test: `# Load the 5-subnet routed enterprise network (or windows-nessus-lab.yaml / network-devices.yaml)
+curl -X POST http://127.0.0.1:9090/_admin/seed --data-binary @examples/scenarios/enterprise-network.yaml
 
-# Import simverse-wg.conf in WireGuard for Windows, then reach devices directly:
-ssh admin@10.10.0.1 "show system info"`,
-    test: `# Load the P1 incident response scenario
-curl -X POST http://127.0.0.1:9090/_admin/seed --data-binary @examples/scenarios/incident-response.yaml
-
-# Inject HTTP 429 fault on Jira, run tests, inspect audit, then reset cleanly
-curl -X POST http://127.0.0.1:9090/_admin/faults -d '{"twin":"jira","http_status":429}'
-curl "http://127.0.0.1:9090/_admin/audit?limit=20"
+# Trace route via API, toggle latency off for high-speed scans, or reset cleanly
+curl "http://127.0.0.1:9090/_admin/network/trace?dst=10.10.40.20"
+curl -X POST http://127.0.0.1:9090/_admin/network/latency -d '{"enabled":false}'
 curl -X POST http://127.0.0.1:9090/_admin/reset`
   };
 
@@ -625,7 +932,7 @@ curl -X POST http://127.0.0.1:9090/_admin/reset`
   const qsCode = document.getElementById("qs-code");
 
   yamlPreview.textContent = YAML_SCENARIO;
-  codeLeft.textContent = LEFT_SNIPPETS.scenario;
+  codeLeft.textContent = LEFT_SNIPPETS.topology;
   codeRight.textContent = RIGHT_SNIPPETS.admin;
   qsCode.textContent = QS_SNIPPETS.docker;
 
