@@ -81,11 +81,17 @@ nav:
       - Fault Injection & Chaos Testing: field-guide/fault-injection-and-chaos.md
       - State, Scenarios, Snapshots & Audits: field-guide/state-scenarios-and-snapshots.md
   - Simulated Twins:
+      - Overview: twins/index.md
       - GitHub SaaS Twin: twins/github.md
       - Jira SaaS Twin: twins/jira.md
       - Slack SaaS Twin: twins/slack.md
       - Palo Alto PAN-OS Firewall Twin: twins/paloalto.md
       - Cisco IOS Switch/Router Twin: twins/cisco-ios.md
+      - F5 BIG-IP / BIG-IQ Twin: twins/f5-bigip.md
+      - Fortinet FortiOS Twin: twins/fortinet.md
+      - Juniper Junos OS Twin: twins/juniper.md
+      - Arista EOS Twin: twins/arista.md
+      - HPE Aruba Twin: twins/aruba.md
       - Linux Server Twin: twins/linux.md
       - Windows Client Twin: twins/windows.md
       - Writing Custom Twins (Go API): twins/custom-twins.md

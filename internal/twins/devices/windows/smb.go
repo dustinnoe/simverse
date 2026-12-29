@@ -26,11 +26,12 @@ import (
 // supporting SMBv1-to-SMB2 multi-protocol negotiate upgrade, NTLMSSP/NTLMv2 with Windows OS TargetInfo,
 // configurable signing posture, disk shares (C$, ADMIN$, custom), and IPC$ DCE/RPC named pipes.
 func (t *Twin) HandleSMB(ctx context.Context, rawConn net.Conn) error {
+	defer rawConn.Close()
 	t.mu.Lock()
 	st := t.loadStateLocked(ctx)
 	t.mu.Unlock()
 	if !st.SMB.Enabled {
-		return rawConn.Close()
+		return nil
 	}
 
 	var guid [16]byte
@@ -68,13 +69,16 @@ func (t *Twin) HandleSMB(ctx context.Context, rawConn net.Conn) error {
 		}
 		_ = sc.fc.Underlying().SetReadDeadline(time.Time{})
 
-		// Handle SMBv1 multi-protocol Negotiate (0xFF 'S' 'M' 'B') -> upgrade to SMB2 wildcard (0x02FF)!
+		// Handle SMBv1 Negotiate (0xFF 'S' 'M' 'B') -> upgrade to SMB2 wildcard (0x02FF) or handle SMBv1-only probe.
 		if len(msg) >= 32 && msg[0] == 0xFF && msg[1] == 'S' && msg[2] == 'M' && msg[3] == 'B' {
-			resp := sc.handleSMBv1Negotiate(ctx, msg)
+			resp, closeConn := sc.handleSMBv1Negotiate(ctx, msg)
 			if len(resp) > 0 {
 				if err := sc.fc.WriteMessage(resp); err != nil {
 					return nil
 				}
+			}
+			if closeConn {
+				return nil
 			}
 			continue
 		}
@@ -149,41 +153,123 @@ var spnegoNegTokenInitNTLM = []byte{
 // spnegoAcceptCompleted is a DER-encoded SPNEGO NegTokenResp with negState=accept-completed (0) and no supportedMech.
 var spnegoAcceptCompleted = []byte{0xa1, 0x07, 0x30, 0x05, 0xa0, 0x03, 0x0a, 0x01, 0x00}
 
-func (c *smbConn) handleSMBv1Negotiate(ctx context.Context, msg []byte) []byte {
-	// SMB_COM_NEGOTIATE = 0x72. If client offers any "SMB 2." dialect, reply with SMB2 wildcard 0x02FF.
-	if msg[4] != 0x72 || !strings.Contains(string(msg), "SMB 2.") {
-		return nil
+func (c *smbConn) handleSMBv1Negotiate(ctx context.Context, msg []byte) ([]byte, bool) {
+	// SMB_COM_NEGOTIATE = 0x72.
+	if msg[4] != 0x72 {
+		return nil, true
 	}
 	c.twin.mu.Lock()
 	st := c.twin.loadStateLocked(ctx)
 	c.twin.mu.Unlock()
 
-	secMode := wire.SigningEnabled
-	if st.SMB.SigningRequired {
-		secMode |= wire.SigningRequired
-	}
-	var hdr wire.Header
-	hdr.Command = wire.CmdNegotiate
-	hdr.Credit = 1
-	hdr.Flags = wire.FlagServerToRedir
-	hdr.Status = wire.StatusSuccess
+	// If client offers any "SMB 2." dialect, upgrade to SMB2 wildcard 0x02FF.
+	if strings.Contains(string(msg), "SMB 2.") {
+		secMode := wire.SigningEnabled
+		if st.SMB.SigningRequired {
+			secMode |= wire.SigningRequired
+		}
+		var hdr wire.Header
+		hdr.Command = wire.CmdNegotiate
+		hdr.Credit = 1
+		hdr.Flags = wire.FlagServerToRedir
+		hdr.Status = wire.StatusSuccess
 
-	out := make([]byte, wire.HeaderSize)
-	hdr.EncodeAt(out)
-	nowFT := wire.TimeToFiletime(time.Now().UTC())
-	resp := wire.NegotiateResponse{
-		SecurityMode:    secMode,
-		DialectRevision: wire.DialectWildcard,
-		ServerGuid:      c.guid,
-		Capabilities:    wire.CapLargeMTU,
-		MaxTransactSize: 65536,
-		MaxReadSize:     1 << 20,
-		MaxWriteSize:    1 << 20,
-		SystemTime:      nowFT,
-		ServerStartTime: wire.TimeToFiletime(c.twin.startedAt),
-		SecurityBuffer:  spnegoNegTokenInitNTLM,
+		out := make([]byte, wire.HeaderSize)
+		hdr.EncodeAt(out)
+		nowFT := wire.TimeToFiletime(time.Now().UTC())
+		resp := wire.NegotiateResponse{
+			SecurityMode:    secMode,
+			DialectRevision: wire.DialectWildcard,
+			ServerGuid:      c.guid,
+			Capabilities:    wire.CapLargeMTU,
+			MaxTransactSize: 65536,
+			MaxReadSize:     1 << 20,
+			MaxWriteSize:    1 << 20,
+			SystemTime:      nowFT,
+			ServerStartTime: wire.TimeToFiletime(c.twin.startedAt),
+			SecurityBuffer:  spnegoNegTokenInitNTLM,
+		}
+		return resp.Append(out), false
 	}
-	return resp.Append(out)
+
+	// SMBv1-only Negotiate probe (e.g. Nessus smb_nativelanman / smb_versions_enabled):
+	// When SMBv1 is disabled, close the connection immediately (matching real Windows) so scanners do not hang.
+	if !st.SMB.SMBv1Enabled {
+		return nil, true
+	}
+
+	// When SMBv1 is explicitly enabled in a scenario, reply with a valid SMBv1 NT LM 0.12 Negotiate response.
+	dialectIdx := findSMBv1DialectIndex(msg, "NT LM 0.12")
+	if dialectIdx < 0 {
+		return nil, true
+	}
+	return buildSMBv1NegotiateResponse(msg, uint16(dialectIdx), c.guid, st.SMB.SigningRequired), false
+}
+
+func findSMBv1DialectIndex(msg []byte, target string) int {
+	// SMBv1 Negotiate request: 32-byte header + WordCount(1) + ByteCount(2) + dialects (0x02 + ASCIIZ).
+	if len(msg) < 35 {
+		return -1
+	}
+	off := 35
+	idx := 0
+	for off < len(msg) {
+		if msg[off] != 0x02 {
+			break
+		}
+		off++
+		end := off
+		for end < len(msg) && msg[end] != 0 {
+			end++
+		}
+		if string(msg[off:end]) == target {
+			return idx
+		}
+		off = end + 1
+		idx++
+	}
+	return -1
+}
+
+func buildSMBv1NegotiateResponse(req []byte, dialectIdx uint16, guid [16]byte, signingRequired bool) []byte {
+	// 32-byte SMBv1 header + 1-byte WordCount(17) + 34 bytes Words + 2-byte ByteCount + 16-byte GUID + SPNEGO blob.
+	dataLen := 16 + len(spnegoNegTokenInitNTLM)
+	out := make([]byte, 32+1+34+2+dataLen)
+	out[0] = 0xFF
+	out[1] = 'S'
+	out[2] = 'M'
+	out[3] = 'B'
+	out[4] = 0x72 // SMB_COM_NEGOTIATE
+	out[9] = 0x98 // Reply | Caseless | Canonical
+	// Flags2: Unicode | NT Status | Extended Security | Security Signatures
+	flags2 := uint16(0xC805)
+	binary.LittleEndian.PutUint16(out[10:12], flags2)
+	if len(req) >= 32 {
+		copy(out[24:32], req[24:32]) // Echo TID, PID, UID, MID
+	}
+
+	out[32] = 17 // WordCount = 17 (NT LM 0.12)
+	w := out[33 : 33+34]
+	binary.LittleEndian.PutUint16(w[0:2], dialectIdx)
+	secMode := byte(0x07) // User-level | Encrypt passwords | Signatures enabled
+	if signingRequired {
+		secMode |= 0x08 // Signatures required
+	}
+	w[2] = secMode
+	binary.LittleEndian.PutUint16(w[3:5], 50)        // MaxMpxCount
+	binary.LittleEndian.PutUint16(w[5:7], 1)         // MaxNumberVcs
+	binary.LittleEndian.PutUint32(w[7:11], 16644)    // MaxBufferSize
+	binary.LittleEndian.PutUint32(w[11:15], 65536)   // MaxRawSize
+	binary.LittleEndian.PutUint32(w[15:19], 0)       // SessionKey
+	binary.LittleEndian.PutUint32(w[19:23], 0x8000E3FC) // Capabilities (Unicode, NT SMBs, Status32, Extended Security)
+	binary.LittleEndian.PutUint64(w[23:31], wire.TimeToFiletime(time.Now().UTC()))
+	binary.LittleEndian.PutUint16(w[31:33], 0) // ServerTimeZone (UTC)
+	w[33] = 0                                  // ChallengeLength (0 with Extended Security)
+
+	binary.LittleEndian.PutUint16(out[67:69], uint16(dataLen))
+	copy(out[69:85], guid[:])
+	copy(out[85:], spnegoNegTokenInitNTLM)
+	return out
 }
 
 func (c *smbConn) handleSMB2Compound(ctx context.Context, msg []byte) {
@@ -419,12 +505,8 @@ func (c *smbConn) handleSessionSetup(ctx context.Context, msg []byte, hdr *wire.
 
 	res, isGuest, err := sess.auth.Accept(ctx, req.SecurityBuffer)
 	if err != nil {
-		c.twin.mu.Lock()
-		cur := c.twin.loadStateLocked(ctx)
-		cur.AppendEvent("Security", 4625, "Microsoft-Windows-Security-Auditing",
+		c.twin.appendEphemeralEvent("Security", 4625, "Microsoft-Windows-Security-Auditing",
 			fmt.Sprintf("SMB logon failure from %s (user=%s)", c.remoteAddr, sess.auth.user))
-		_ = c.twin.saveStateLocked(ctx, cur)
-		c.twin.mu.Unlock()
 		c.twin.recordActivity(ctx, "smb", "AUTH_FAIL", "/smb/session", c.remoteAddr, 401, "user="+sess.auth.user)
 		return c.errBody(wire.StatusLogonFailure)
 	}
@@ -448,12 +530,8 @@ func (c *smbConn) handleSessionSetup(ctx context.Context, msg []byte, hdr *wire.
 			}
 		}
 
-		c.twin.mu.Lock()
-		cur := c.twin.loadStateLocked(ctx)
-		cur.AppendEvent("Security", 4624, "Microsoft-Windows-Security-Auditing",
+		c.twin.appendEphemeralEvent("Security", 4624, "Microsoft-Windows-Security-Auditing",
 			fmt.Sprintf("SMB logon succeeded from %s (user=%s\\%s)", c.remoteAddr, sess.domain, sess.username))
-		_ = c.twin.saveStateLocked(ctx, cur)
-		c.twin.mu.Unlock()
 		c.twin.recordActivity(ctx, "smb", "AUTH", "/smb/session", c.remoteAddr, 200,
 			fmt.Sprintf("user=%s\\%s admin=%v", sess.domain, sess.username, sess.isAdmin))
 	}
@@ -513,20 +591,47 @@ func (c *smbConn) handleTreeConnect(ctx context.Context, msg []byte, hdr *wire.H
 			opens:     make(map[[16]byte]*smbOpen),
 		}
 	default:
-		for _, sh := range st.SMB.Shares {
-			if strings.EqualFold(sh.Name, shareName) {
-				if sess.isGuest && !sh.AllowGuest {
-					return c.errBody(wire.StatusAccessDenied)
+		// Check automatic administrative drive shares (<DRIVE>$ for every fixed volume in Storage.Volumes, e.g. D$).
+		if len(upper) == 2 && upper[1] == '$' && upper[0] >= 'A' && upper[0] <= 'Z' {
+			for _, v := range st.effectiveVolumes() {
+				if v.DriveType != 0 && v.DriveType != 3 {
+					continue
 				}
-				disp, _ := NormalizeWinPath(sh.Path)
-				tr = &smbTree{
-					shareName: sh.Name,
-					shareType: wire.ShareTypeDisk,
-					rootPath:  disp,
-					readOnly:  sh.ReadOnly,
-					opens:     make(map[[16]byte]*smbOpen),
+				dl := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(v.DriveLetter), `\`))
+				dl = strings.TrimSuffix(dl, ":")
+				if dl == string(upper[0]) {
+					if !st.SMB.AutoShareWks {
+						return c.errBody(wire.StatusBadNetworkName)
+					}
+					if !sess.isAdmin {
+						return c.errBody(wire.StatusAccessDenied)
+					}
+					tr = &smbTree{
+						shareName: dl + "$",
+						shareType: wire.ShareTypeDisk,
+						rootPath:  dl + `:\`,
+						opens:     make(map[[16]byte]*smbOpen),
+					}
+					break
 				}
-				break
+			}
+		}
+		if tr == nil {
+			for _, sh := range st.SMB.Shares {
+				if strings.EqualFold(sh.Name, shareName) {
+					if sess.isGuest && !sh.AllowGuest {
+						return c.errBody(wire.StatusAccessDenied)
+					}
+					disp, _ := NormalizeWinPath(sh.Path)
+					tr = &smbTree{
+						shareName: sh.Name,
+						shareType: wire.ShareTypeDisk,
+						rootPath:  disp,
+						readOnly:  sh.ReadOnly,
+						opens:     make(map[[16]byte]*smbOpen),
+					}
+					break
+				}
 			}
 		}
 	}
@@ -540,12 +645,8 @@ func (c *smbConn) handleTreeConnect(ctx context.Context, msg []byte, hdr *wire.H
 	sess.trees[treeID] = tr
 	hdr.TreeId = treeID
 
-	c.twin.mu.Lock()
-	cur := c.twin.loadStateLocked(ctx)
-	cur.AppendEvent("Security", 5140, "Microsoft-Windows-Security-Auditing",
+	c.twin.appendEphemeralEvent("Security", 5140, "Microsoft-Windows-Security-Auditing",
 		fmt.Sprintf("A network share object was accessed: Share=%s Account=%s Source=%s", tr.shareName, sess.username, c.remoteAddr))
-	_ = c.twin.saveStateLocked(ctx, cur)
-	c.twin.mu.Unlock()
 	c.twin.recordActivity(ctx, "smb", "TREE_CONNECT", "/smb/"+tr.shareName, c.remoteAddr, 200, "user="+sess.username)
 
 	resp := wire.TreeConnectResponse{
@@ -570,7 +671,7 @@ func (c *smbConn) handleCreate(ctx context.Context, msg []byte, hdr *wire.Header
 		pipeName := strings.ToLower(strings.TrimLeft(relName, `\`))
 		pipeName = strings.TrimPrefix(pipeName, `pipe\`)
 		switch pipeName {
-		case "srvsvc", "winreg", "svcctl", "ntsvcs", "wkssvc", "lsarpc", "samr":
+		case "srvsvc", "winreg", "svcctl", "ntsvcs", "wkssvc", "lsarpc", "samr", "epmapper":
 		default:
 			return c.errBody(wire.StatusObjectNameNotFound)
 		}
@@ -593,7 +694,7 @@ func (c *smbConn) handleCreate(ctx context.Context, msg []byte, hdr *wire.Header
 			FileAttributes: 0x80, // FILE_ATTRIBUTE_NORMAL
 			FileId:         fid,
 		}
-		c.out = resp.Append(c.out)
+		c.out = appendSMB2CreateResponse(c.out, resp)
 		return wire.StatusSuccess
 	}
 
@@ -704,7 +805,7 @@ func (c *smbConn) handleCreate(ctx context.Context, msg []byte, hdr *wire.Header
 		FileAttributes: attrs,
 		FileId:         fid,
 	}
-	c.out = resp.Append(c.out)
+	c.out = appendSMB2CreateResponse(c.out, resp)
 	return wire.StatusSuccess
 }
 
@@ -1049,7 +1150,11 @@ func (c *smbConn) handleQueryInfo(ctx context.Context, msg []byte, tr *smbTree) 
 			return c.errBody(wire.StatusNotSupported)
 		}
 		if uint32(len(info)) > req.OutputBufferLength {
-			info = info[:req.OutputBufferLength]
+			var need [4]byte
+			binary.LittleEndian.PutUint32(need[:], uint32(len(info)))
+			errResp := wire.ErrorResponse{ErrorData: need[:]}
+			c.out = errResp.Append(c.out)
+			return wire.StatusBufferTooSmall
 		}
 		c.out = wire.QueryInfoResponseAppend(c.out, info)
 		return wire.StatusSuccess
@@ -1097,7 +1202,11 @@ func (c *smbConn) handleQueryInfo(ctx context.Context, msg []byte, tr *smbTree) 
 			return c.errBody(wire.StatusNotSupported)
 		}
 		if uint32(len(info)) > req.OutputBufferLength {
-			info = info[:req.OutputBufferLength]
+			var need [4]byte
+			binary.LittleEndian.PutUint32(need[:], uint32(len(info)))
+			errResp := wire.ErrorResponse{ErrorData: need[:]}
+			c.out = errResp.Append(c.out)
+			return wire.StatusBufferTooSmall
 		}
 		c.out = wire.QueryInfoResponseAppend(c.out, info)
 		return wire.StatusSuccess
@@ -1292,8 +1401,9 @@ func buildWindowsNTLMChallenge(st WindowsState, challenge [8]byte) []byte {
 	appendAV(0x0002, utf16LEBytes(st.Domain))       // MsvAvNbDomainName
 	appendAV(0x0001, utf16LEBytes(st.ComputerName)) // MsvAvNbComputerName
 	if st.DNSDomain != "" {
-		appendAV(0x0004, utf16LEBytes(st.DNSDomain))                             // MsvAvDnsDomainName
+		appendAV(0x0004, utf16LEBytes(st.DNSDomain))                                      // MsvAvDnsDomainName
 		appendAV(0x0003, utf16LEBytes(strings.ToLower(st.ComputerName)+"."+st.DNSDomain)) // MsvAvDnsComputerName
+		appendAV(0x0005, utf16LEBytes(st.DNSDomain))                                      // MsvAvDnsTreeName
 	} else {
 		appendAV(0x0003, utf16LEBytes(st.ComputerName))
 	}
@@ -1325,6 +1435,33 @@ func buildWindowsNTLMChallenge(st WindowsState, challenge [8]byte) []byte {
 }
 
 // --- SMB Helpers ---
+
+// appendSMB2CreateResponse encodes an exact 88-byte SMB2 CREATE Response (MS-SMB2 §2.2.14)
+// with StructureSize=89 and CreateContextsOffset/Length=0 (no trailing variable byte).
+// Real Windows servers send 88 bytes when no create contexts are present, and Nessus's
+// smb2_create() strictly asserts strlen(data) == 88.
+func appendSMB2CreateResponse(dst []byte, r wire.CreateResponse) []byte {
+	const fixed = 88
+	start := len(dst)
+	out := append(dst, make([]byte, fixed)...)
+	b := out[start:]
+	binary.LittleEndian.PutUint16(b[0:2], 89)
+	b[2] = r.OplockLevel
+	b[3] = r.Flags
+	binary.LittleEndian.PutUint32(b[4:8], r.CreateAction)
+	binary.LittleEndian.PutUint64(b[8:16], r.CreationTime)
+	binary.LittleEndian.PutUint64(b[16:24], r.LastAccessTime)
+	binary.LittleEndian.PutUint64(b[24:32], r.LastWriteTime)
+	binary.LittleEndian.PutUint64(b[32:40], r.ChangeTime)
+	binary.LittleEndian.PutUint64(b[40:48], r.AllocationSize)
+	binary.LittleEndian.PutUint64(b[48:56], r.EndOfFile)
+	binary.LittleEndian.PutUint32(b[56:60], r.FileAttributes)
+	binary.LittleEndian.PutUint32(b[60:64], 0)
+	copy(b[64:80], r.FileId[:])
+	binary.LittleEndian.PutUint32(b[80:84], 0)
+	binary.LittleEndian.PutUint32(b[84:88], 0)
+	return out
+}
 
 func smbFileIDOffset(cmd uint16) int {
 	switch cmd {

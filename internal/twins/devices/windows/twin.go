@@ -33,7 +33,10 @@ type Twin struct {
 	mu              sync.Mutex
 	onServiceChange func()
 	winrmShells     map[string]*winrmShellState
+	winrmChallenges map[string][8]byte
 	dcomMgr         *dcomManager
+	ephemeralEvents []EventLogEntry
+	ephemeralSeq    uint64
 }
 
 // New creates a new Windows DeviceTwin with a realistic Windows 10 Pro baseline.
@@ -43,14 +46,15 @@ func New(id string, ip netip.Addr, hostname string, st *store.Store) *Twin {
 		signer, _ = ssh.NewSignerFromKey(priv)
 	}
 	t := &Twin{
-		id:          id,
-		ip:          ip,
-		hostname:    hostname,
-		store:       st,
-		repo:        st.NewRepository("device:" + id),
-		startedAt:   time.Now().UTC(),
-		hostSigner:  signer,
-		winrmShells: make(map[string]*winrmShellState),
+		id:              id,
+		ip:              ip,
+		hostname:        hostname,
+		store:           st,
+		repo:            st.NewRepository("device:" + id),
+		startedAt:       time.Now().UTC(),
+		hostSigner:      signer,
+		winrmShells:     make(map[string]*winrmShellState),
+		winrmChallenges: make(map[string][8]byte),
 	}
 	_ = t.ensureBaseline(context.Background())
 	return t
@@ -77,6 +81,8 @@ func (t *Twin) Close(ctx context.Context) error {
 	t.mu.Lock()
 	t.onServiceChange = nil
 	clear(t.winrmShells)
+	clear(t.winrmChallenges)
+	t.ephemeralEvents = nil
 	dcom := t.dcomMgr
 	t.dcomMgr = nil
 	t.mu.Unlock()
@@ -131,6 +137,8 @@ func (t *Twin) baselineState() WindowsState {
 	}
 
 	st := WindowsState{
+		SchemaVersion:   CurrentSchemaVersion,
+		IP:              t.ip.String(),
 		ComputerName:    shortHost,
 		Domain:          "WORKGROUP",
 		Workgroup:       "WORKGROUP",
@@ -138,6 +146,7 @@ func (t *Twin) baselineState() WindowsState {
 		MachineSID:      "S-1-5-21-3623811015-3361044348-30300820",
 		RegisteredOwner: "Windows User",
 		OS:              BuiltinOSProfile("windows_10_22h2"),
+		Hardware:        BuiltinHardwareProfile("bare_metal", shortHost+"|"+t.id),
 		SSH: SSHConfig{
 			Installed:      false, // Windows clients do not ship with OpenSSH Server installed by default
 			Running:        false,
@@ -369,6 +378,9 @@ func (t *Twin) loadStateLocked(ctx context.Context) WindowsState {
 	if st.RegistryOverrides == nil {
 		st.RegistryOverrides = make(map[string]map[string]RegValue)
 	}
+	if st.IP == "" {
+		st.IP = t.ip.String()
+	}
 	return st
 }
 
@@ -383,7 +395,10 @@ func (t *Twin) Reset(ctx context.Context) error {
 		return err
 	}
 	t.winrmShells = make(map[string]*winrmShellState)
+	t.winrmChallenges = make(map[string][8]byte)
 	t.dcomMgr = nil
+	t.ephemeralEvents = nil
+	t.ephemeralSeq = 0
 	err := t.repo.Put(ctx, "state", "current", t.baselineState())
 	t.mu.Unlock()
 	t.notifyServiceChange()
@@ -398,18 +413,30 @@ func (t *Twin) Seed(ctx context.Context, data map[string]any) error {
 	}
 
 	var seed struct {
-		OSProfile       string         `json:"os_profile"`
-		ProductName     string         `json:"product_name"`
-		BuildNumber     *uint16        `json:"build_number"`
-		UBR             *uint32        `json:"ubr"`
-		DisplayVersion  string         `json:"display_version"`
-		Architecture    string         `json:"architecture"`
-		ComputerName    string         `json:"computer_name"`
-		Domain          string         `json:"domain"`
-		Workgroup       string         `json:"workgroup"`
-		DNSDomain       string         `json:"dns_domain"`
-		RegisteredOwner string         `json:"registered_owner"`
-		SSH             *struct {
+		SchemaVersion    string           `json:"schema_version"`
+		OSProfile        string           `json:"os_profile"`
+		ProductName      string           `json:"product_name"`
+		EditionID        string           `json:"edition_id"`
+		InstallationType string           `json:"installation_type"`
+		BuildNumber      *uint16          `json:"build_number"`
+		UBR              *uint32          `json:"ubr"`
+		DisplayVersion   string           `json:"display_version"`
+		Architecture     string           `json:"architecture"`
+		CSDVersion       string           `json:"csd_version"`
+		ProductType      string           `json:"product_type"`
+		BuildLabEx       string           `json:"build_lab_ex"`
+		ComputerName     string           `json:"computer_name"`
+		Domain           string           `json:"domain"`
+		Workgroup        string           `json:"workgroup"`
+		DNSDomain        string           `json:"dns_domain"`
+		MachineSID       string           `json:"machine_sid"`
+		RegisteredOwner  string           `json:"registered_owner"`
+		Hardware         *HardwareProfile `json:"hardware"`
+		Clock            *ClockConfig     `json:"clock"`
+		Network          *NetworkConfig   `json:"network"`
+		Storage          *StorageConfig   `json:"storage"`
+		Security         *SecurityConfig  `json:"security"`
+		SSH              *struct {
 			Installed      *bool  `json:"installed"`
 			Running        *bool  `json:"running"`
 			Enabled        *bool  `json:"enabled"` // Alias for running (and sets installed if omitted)
@@ -436,13 +463,15 @@ func (t *Twin) Seed(ctx context.Context, data map[string]any) error {
 		WMI *struct {
 			Enabled *bool `json:"enabled"`
 		} `json:"wmi"`
-		PasswordPolicy *PasswordPolicy `json:"password_policy"`
-		Users          []UserAccount   `json:"users"`
-		Services       []ServiceEntry  `json:"services"`
+		PasswordPolicy *PasswordPolicy      `json:"password_policy"`
+		Users          []UserAccount        `json:"users"`
+		Services       []ServiceEntry       `json:"services"`
 		Hotfixes       []HotfixEntry        `json:"hotfixes"`
 		Software       []SoftwareEntry      `json:"software"`
 		AppxPackages   []AppxPackageEntry   `json:"appx_packages"`
 		ScheduledTasks []ScheduledTaskEntry `json:"scheduled_tasks"`
+		Processes      []ProcessEntry       `json:"processes"`
+		ListeningPorts []PortEntry          `json:"listening_ports"`
 		EnvVars        map[string]string    `json:"env_vars"`
 		CLIResponses   map[string]string    `json:"cli_responses"`
 		Files          []FileSeed           `json:"files"`
@@ -451,15 +480,26 @@ func (t *Twin) Seed(ctx context.Context, data map[string]any) error {
 	if err := json.Unmarshal(raw, &seed); err != nil {
 		return fmt.Errorf("decode windows seed: %w", err)
 	}
+	schemaVer, err := ValidateSchemaVersion(seed.SchemaVersion)
+	if err != nil {
+		return err
+	}
 
 	t.mu.Lock()
 	st := t.baselineState()
+	st.SchemaVersion = schemaVer
 
 	if seed.OSProfile != "" {
 		st.OS = BuiltinOSProfile(seed.OSProfile)
 	}
 	if seed.ProductName != "" {
 		st.OS.ProductName = seed.ProductName
+	}
+	if seed.EditionID != "" {
+		st.OS.EditionID = seed.EditionID
+	}
+	if seed.InstallationType != "" {
+		st.OS.InstallationType = seed.InstallationType
 	}
 	if seed.BuildNumber != nil {
 		st.OS.BuildNumber = *seed.BuildNumber
@@ -472,6 +512,15 @@ func (t *Twin) Seed(ctx context.Context, data map[string]any) error {
 	}
 	if seed.Architecture != "" {
 		st.OS.Architecture = seed.Architecture
+	}
+	if seed.CSDVersion != "" {
+		st.OS.CSDVersion = seed.CSDVersion
+	}
+	if seed.ProductType != "" {
+		st.OS.ProductType = seed.ProductType
+	}
+	if seed.BuildLabEx != "" {
+		st.OS.BuildLabEx = seed.BuildLabEx
 	}
 	if seed.ComputerName != "" {
 		st.ComputerName = strings.ToUpper(strings.TrimSpace(seed.ComputerName))
@@ -488,8 +537,35 @@ func (t *Twin) Seed(ctx context.Context, data map[string]any) error {
 	if seed.DNSDomain != "" {
 		st.DNSDomain = strings.TrimSpace(seed.DNSDomain)
 	}
+	if seed.MachineSID != "" {
+		st.MachineSID = strings.TrimSpace(seed.MachineSID)
+	}
 	if seed.RegisteredOwner != "" {
 		st.RegisteredOwner = seed.RegisteredOwner
+	}
+
+	// Re-derive baseline hardware if ComputerName changed, then layer hardware overrides.
+	hwPreset := "bare_metal"
+	if seed.Hardware != nil && seed.Hardware.Preset != "" {
+		hwPreset = seed.Hardware.Preset
+	}
+	st.Hardware = BuiltinHardwareProfile(hwPreset, st.ComputerName+"|"+t.id)
+	if seed.Hardware != nil {
+		mergeHardwareProfile(&st.Hardware, *seed.Hardware)
+	}
+
+	if seed.Clock != nil {
+		st.Clock = *seed.Clock
+		st.BootTime = st.effectiveBootTime()
+	}
+	if seed.Network != nil {
+		st.Network = *seed.Network
+	}
+	if seed.Storage != nil {
+		st.Storage = *seed.Storage
+	}
+	if seed.Security != nil {
+		st.Security = *seed.Security
 	}
 
 	if seed.SSH != nil {
@@ -652,6 +728,28 @@ func (t *Twin) Seed(ctx context.Context, data map[string]any) error {
 	if seed.ScheduledTasks != nil {
 		st.ScheduledTasks = seed.ScheduledTasks
 	}
+	if len(seed.Processes) > 0 {
+		nextPID := uint32(3100)
+		for _, p := range seed.Processes {
+			if p.PID == 0 {
+				p.PID = nextPID
+				nextPID += 12
+			}
+			if p.Session == "" {
+				p.Session = "Services"
+			}
+			if p.MemKB == 0 {
+				p.MemKB = 16384
+			}
+			if p.User == "" {
+				p.User = `NT AUTHORITY\SYSTEM`
+			}
+			st.Processes = append(st.Processes, p)
+		}
+	}
+	if len(seed.ListeningPorts) > 0 {
+		st.ListeningPorts = seed.ListeningPorts
+	}
 	if len(seed.EnvVars) > 0 {
 		if st.EnvVars == nil {
 			st.EnvVars = make(map[string]string, len(seed.EnvVars))
@@ -705,14 +803,18 @@ func (t *Twin) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"id":            t.id,
-		"vendor":        "windows",
-		"ip":            t.ip.String(),
-		"hostname":      t.hostname,
-		"computer_name": st.ComputerName,
-		"domain":        st.Domain,
-		"os":            st.OS,
-		"ssh":           st.SSH,
+		"schema_version":  st.SchemaVersion,
+		"id":              t.id,
+		"vendor":          "windows",
+		"ip":              t.ip.String(),
+		"hostname":        t.hostname,
+		"computer_name":   st.ComputerName,
+		"domain":          st.Domain,
+		"os":              st.OS,
+		"hardware":        st.effectiveHardware(),
+		"network":         st.Network,
+		"security":        st.Security,
+		"ssh":             st.SSH,
 		"smb": map[string]any{
 			"enabled":          st.SMB.Enabled,
 			"signing_required": st.SMB.SigningRequired,
@@ -720,12 +822,76 @@ func (t *Twin) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 			"auto_share_wks":   st.SMB.AutoShareWks,
 			"shares":           st.SMB.Shares,
 		},
-		"winrm":    st.WinRM,
-		"wmi":      st.WMI,
-		"hotfixes": st.Hotfixes,
-		"software": st.Software,
-		"services": st.Services,
+		"winrm":           st.WinRM,
+		"wmi":             st.WMI,
+		"hotfixes":        st.Hotfixes,
+		"software":        st.Software,
+		"services":        st.Services,
+		"listening_ports": st.ListeningPorts,
 	})
+}
+
+func mergeHardwareProfile(dst *HardwareProfile, src HardwareProfile) {
+	if src.Preset != "" {
+		dst.Preset = src.Preset
+	}
+	if src.CPUs != 0 {
+		dst.CPUs = src.CPUs
+	}
+	if src.Cores != 0 {
+		dst.Cores = src.Cores
+	}
+	if src.Sockets != 0 {
+		dst.Sockets = src.Sockets
+	}
+	if src.CPUModel != "" {
+		dst.CPUModel = src.CPUModel
+	}
+	if src.MemoryMB != 0 {
+		dst.MemoryMB = src.MemoryMB
+	}
+	if src.Manufacturer != "" {
+		dst.Manufacturer = src.Manufacturer
+	}
+	if src.Model != "" {
+		dst.Model = src.Model
+	}
+	if src.SerialNumber != "" {
+		dst.SerialNumber = src.SerialNumber
+	}
+	if src.UUID != "" {
+		dst.UUID = src.UUID
+	}
+	if src.BIOSVendor != "" {
+		dst.BIOSVendor = src.BIOSVendor
+	}
+	if src.BIOSVersion != "" {
+		dst.BIOSVersion = src.BIOSVersion
+	}
+	if src.BIOSDate != "" {
+		dst.BIOSDate = src.BIOSDate
+	}
+	if src.BoardVendor != "" {
+		dst.BoardVendor = src.BoardVendor
+	}
+	if src.BoardProduct != "" {
+		dst.BoardProduct = src.BoardProduct
+	}
+	if src.ChassisCode != 0 {
+		dst.ChassisCode = src.ChassisCode
+	}
+	if src.AssetTag != "" {
+		dst.AssetTag = src.AssetTag
+	}
+	if src.Virtualized != nil {
+		dst.Virtualized = src.Virtualized
+	}
+	if src.UEFI != nil {
+		dst.UEFI = src.UEFI
+	}
+	if src.SecureBoot != nil {
+		dst.SecureBoot = src.SecureBoot
+	}
 }
 
 func (t *Twin) recordActivity(ctx context.Context, proto, method, path, remoteAddr string, status int, detail string) {
@@ -742,6 +908,44 @@ func (t *Twin) recordActivity(ctx context.Context, proto, method, path, remoteAd
 		RequestBody: detail,
 		StatusCode:  status,
 	})
+}
+
+const maxEphemeralEvents = 500
+
+// appendEphemeralEvent records high-frequency runtime security events (such as SMB logons and
+// share connections) in an in-memory ring buffer so port 445 traffic never stalls on full-state
+// SQLite JSON rewrites while still remaining visible via wevtutil / Get-WinEvent.
+func (t *Twin) appendEphemeralEvent(channel string, eventID uint32, provider, message string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ephemeralSeq++
+	t.ephemeralEvents = append(t.ephemeralEvents, EventLogEntry{
+		RecordID:  100000 + t.ephemeralSeq,
+		Channel:   channel,
+		EventID:   eventID,
+		Provider:  provider,
+		Message:   message,
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if len(t.ephemeralEvents) > maxEphemeralEvents {
+		t.ephemeralEvents = append([]EventLogEntry(nil), t.ephemeralEvents[len(t.ephemeralEvents)-maxEphemeralEvents:]...)
+	}
+}
+
+// ephemeralEventsLocked returns a copy of in-memory events matching channel (or all if empty).
+// Caller must hold t.mu.
+func (t *Twin) ephemeralEventsLocked(channel string) []EventLogEntry {
+	if len(t.ephemeralEvents) == 0 {
+		return nil
+	}
+	out := make([]EventLogEntry, 0, len(t.ephemeralEvents))
+	for _, ev := range t.ephemeralEvents {
+		if channel != "" && !strings.EqualFold(ev.Channel, channel) {
+			continue
+		}
+		out = append(out, ev)
+	}
+	return out
 }
 
 // HandleSSH is implemented in ssh.go; HandleWinRM in winrm.go; HandleSMB in smb.go.

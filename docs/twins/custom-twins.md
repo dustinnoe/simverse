@@ -82,3 +82,5 @@ type DeviceTwin interface {
 ```
 
 Use `internal/sshserver.ServeConn` to implement interactive and single-command SSH CLIs in under 50 lines of Go, and store device state via `st.NewRepository("device:" + id)` so `POST /_admin/snapshot` and `POST /_admin/rollback` capture your device automatically.
+
+To enable shell-authentic interactive tab completion and inline help on a custom SSH twin, optionally implement `sshserver.InteractiveSessionHandler` (choosing `CompletionBash`, `CompletionCisco`, `CompletionPANOS`, or `CompletionCycle`), `sshserver.HelpSessionHandler` (for immediate `?` help), and `sshserver.ControlKeyHandler` (for keys such as `Ctrl+Z`) on your `SessionHandler`.

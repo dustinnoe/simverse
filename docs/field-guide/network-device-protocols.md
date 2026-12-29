@@ -20,7 +20,7 @@ Simverse v0.1 implements three of the most common network management interfaces 
   ssh admin@10.10.0.2 "configure terminal; interface GigabitEthernet1/0/2; shutdown; end; show ip interface brief"
   ```
 
-Simverse embeds a pure-Go SSH server (`golang.org/x/crypto/ssh` via `internal/sshserver`) that handles authentication, key exchange, interactive line editing, and `exec` requests identically to real device management planes.
+Simverse embeds a pure-Go SSH server (`golang.org/x/crypto/ssh` via `internal/sshserver`) that handles authentication, key exchange, interactive line editing, terminal width tracking (`pty-req` and `window-change`), shell-authentic interactive tab completion and `?` help (distinct behaviors for Cisco IOS, Palo Alto PAN-OS, Linux Bash, Windows `cmd.exe`, and Windows PowerShell), and `exec` requests identically to real device management planes.
 
 ### 2. SNMPv2c (`:161/udp`)
 

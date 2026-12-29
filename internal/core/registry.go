@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -79,6 +80,28 @@ type ServiceChangeNotifier interface {
 // sessions, handles, or background workers requiring cleanup when unloaded.
 type ClosableTwin interface {
 	Close(ctx context.Context) error
+}
+
+// TLSCertTwin is an optional DeviceTwin capability that lets a device customize
+// the TLS certificate served on its HTTPS listener (for example, a vendor-default
+// self-signed appliance certificate). Returning nil falls back to the Simverse CA.
+type TLSCertTwin interface {
+	DeviceTLSConfig(fallback *tls.Config) *tls.Config
+}
+
+// DeviceTLSConfig returns the *tls.Config for dev's HTTPS listener, preferring
+// any custom configuration from TLSCertTwin and falling back to ca.TLSConfig().
+func DeviceTLSConfig(dev DeviceTwin, ca *CA) *tls.Config {
+	var fallback *tls.Config
+	if ca != nil {
+		fallback = ca.TLSConfig()
+	}
+	if custom, ok := dev.(TLSCertTwin); ok {
+		if cfg := custom.DeviceTLSConfig(fallback); cfg != nil {
+			return cfg
+		}
+	}
+	return fallback
 }
 
 // DeviceServiceEnabled returns whether dev should listen on the given protocol.

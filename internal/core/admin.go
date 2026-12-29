@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -53,15 +54,23 @@ type WGConfigProvider interface {
 	Enabled() bool
 }
 
+// TUNStatusProvider reports direct local TUN adapter state for GET /_admin/health.
+type TUNStatusProvider interface {
+	Enabled() bool
+	InterfaceName() string
+}
+
 // AdminHandler implements the Simverse /_admin control plane API.
 type AdminHandler struct {
 	registry *Registry
 	store    *store.Store
 	faults   *FaultEngine
+	topology *TopologyEngine
 	ca       *CA
 	seeder   Seeder
 	twins    TwinManager
 	wg       WGConfigProvider
+	tun      TUNStatusProvider
 	mux      *http.ServeMux
 }
 
@@ -89,6 +98,10 @@ func NewAdminHandler(registry *Registry, st *store.Store, faults *FaultEngine, c
 	a.mux.HandleFunc("/_admin/reset", a.handleReset)
 	a.mux.HandleFunc("/_admin/seed", a.handleSeed)
 	a.mux.HandleFunc("/_admin/faults", a.handleFaults)
+	a.mux.HandleFunc("/_admin/network", a.handleNetwork)
+	a.mux.HandleFunc("/_admin/network/latency", a.handleNetworkLatency)
+	a.mux.HandleFunc("/_admin/network/links/{id}", a.handleNetworkLink)
+	a.mux.HandleFunc("/_admin/network/trace", a.handleNetworkTrace)
 	a.mux.HandleFunc("/_admin/snapshot", a.handleSnapshot)
 	a.mux.HandleFunc("/_admin/rollback", a.handleRollback)
 	a.mux.HandleFunc("/_admin/audit", a.handleAudit)
@@ -115,6 +128,16 @@ func (a *AdminHandler) SetWGProvider(wg WGConfigProvider) {
 	a.wg = wg
 }
 
+// SetTUNProvider wires the direct local TUN status provider after construction.
+func (a *AdminHandler) SetTUNProvider(tp TUNStatusProvider) {
+	a.tun = tp
+}
+
+// SetTopology wires the virtual network TopologyEngine for /_admin/network* endpoints.
+func (a *AdminHandler) SetTopology(t *TopologyEngine) {
+	a.topology = t
+}
+
 func (a *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mux.ServeHTTP(w, r)
 }
@@ -126,7 +149,8 @@ func (a *AdminHandler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	saas, devs := a.registry.Summaries()
 	wgEnabled := a.wg != nil && a.wg.Enabled()
-	writeJSON(w, http.StatusOK, map[string]any{
+	tunEnabled := a.tun != nil && a.tun.Enabled()
+	resp := map[string]any{
 		"status":            "ok",
 		"version":           version.Version,
 		"tld":               a.registry.TLD(),
@@ -134,7 +158,13 @@ func (a *AdminHandler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"saas_twin_count":   len(saas),
 		"device_twin_count": len(devs),
 		"wireguard_enabled": wgEnabled,
-	})
+		"tun_enabled":       tunEnabled,
+		"topology_active":   a.topology != nil && a.topology.Active(),
+	}
+	if tunEnabled {
+		resp["tun_interface"] = a.tun.InterfaceName()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (a *AdminHandler) handleTwins(w http.ResponseWriter, r *http.Request) {
@@ -383,6 +413,9 @@ func (a *AdminHandler) handleReset(w http.ResponseWriter, r *http.Request) {
 	if a.faults != nil {
 		a.faults.Clear()
 	}
+	if a.topology != nil {
+		_ = a.topology.ResetOverrides()
+	}
 	if r.URL.Query().Get("clear_audit") == "true" && a.store != nil {
 		_ = a.store.ClearAudit(r.Context())
 	}
@@ -414,6 +447,132 @@ func (a *AdminHandler) handleSeed(w http.ResponseWriter, r *http.Request) {
 		"status":  "seeded",
 		"summary": summary,
 	})
+}
+
+func (a *AdminHandler) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	if a.topology == nil {
+		writeJSON(w, http.StatusOK, TopologySummary{Active: false})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, a.topology.Summary())
+	case http.MethodDelete:
+		a.topology.Clear()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":  "cleared",
+			"network": a.topology.Summary(),
+		})
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *AdminHandler) handleNetworkLatency(w http.ResponseWriter, r *http.Request) {
+	if a.topology == nil || !a.topology.Active() {
+		writeJSONError(w, http.StatusNotFound, "no active network topology")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"latency": a.topology.Summary().Latency,
+		})
+	case http.MethodPost, http.MethodPatch, http.MethodPut:
+		var upd LatencyUpdate
+		if err := json.NewDecoder(r.Body).Decode(&upd); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid latency JSON: "+err.Error())
+			return
+		}
+		summary, err := a.topology.SetLatency(upd)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":  "updated",
+			"latency": summary,
+		})
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *AdminHandler) handleNetworkLink(w http.ResponseWriter, r *http.Request) {
+	if a.topology == nil || !a.topology.Active() {
+		writeJSONError(w, http.StatusNotFound, "no active network topology")
+		return
+	}
+	linkID := strings.TrimSpace(r.PathValue("id"))
+	if linkID == "" {
+		writeJSONError(w, http.StatusBadRequest, "link id must not be empty")
+		return
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPatch, http.MethodPut:
+		var upd LinkUpdate
+		if err := json.NewDecoder(r.Body).Decode(&upd); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid link update JSON: "+err.Error())
+			return
+		}
+		link, err := a.topology.UpdateLink(linkID, upd)
+		if err != nil {
+			writeTwinManagerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "updated",
+			"link":   link,
+		})
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *AdminHandler) handleNetworkTrace(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "use GET /_admin/network/trace?dst=<ip>")
+		return
+	}
+	if a.topology == nil || !a.topology.Active() {
+		writeJSONError(w, http.StatusNotFound, "no active network topology")
+		return
+	}
+	dstRaw := strings.TrimSpace(r.URL.Query().Get("dst"))
+	if dstRaw == "" {
+		writeJSONError(w, http.StatusBadRequest, "dst query parameter is required (IP or hostname)")
+		return
+	}
+	dstIP, ok := a.resolveTraceAddr(dstRaw)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "could not resolve destination: "+dstRaw)
+		return
+	}
+	var srcIP netip.Addr
+	if srcRaw := strings.TrimSpace(r.URL.Query().Get("src")); srcRaw != "" {
+		var okSrc bool
+		srcIP, okSrc = a.resolveTraceAddr(srcRaw)
+		if !okSrc {
+			writeJSONError(w, http.StatusBadRequest, "could not resolve source: "+srcRaw)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, a.topology.Trace(srcIP, dstIP))
+}
+
+func (a *AdminHandler) resolveTraceAddr(raw string) (netip.Addr, bool) {
+	if ip, err := netip.ParseAddr(raw); err == nil {
+		return ip.Unmap(), true
+	}
+	if a.registry != nil {
+		if dev, ok := a.registry.LookupDeviceByHost(raw); ok && dev.IP().IsValid() {
+			return dev.IP().Unmap(), true
+		}
+		if dev, ok := a.registry.LookupDeviceByID(raw); ok && dev.IP().IsValid() {
+			return dev.IP().Unmap(), true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 func (a *AdminHandler) handleFaults(w http.ResponseWriter, r *http.Request) {

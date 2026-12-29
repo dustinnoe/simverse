@@ -32,3 +32,18 @@ When neither `CAP_NET_ADMIN` nor privileged ports are available (such as running
 - Slot 1 (`sw01`): SSH `127.0.0.1:22010`, HTTPS `127.0.0.1:22011`, SNMP `127.0.0.1:22012`
 
 Dynamically added devices receive the lowest free port slot without shifting existing devices' ports, and unloading a device immediately closes its fallback sockets, terminates active connections, and clears its `fallback_ports` entry. Query `GET /_admin/twins` at any time to see the exact active `fallback_ports` map.
+
+## Multi-Hop Routed Topologies & Optional Latency
+
+By default, every device IP inside `SIMVERSE_DEVICE_CIDR` behaves as a flat single-hop subnet. When a scenario includes a top-level `network:` block, `internal/core/topology.go` and `internal/core/topology_packet.go` insert a userspace Layer 3/Layer 2 forwarding plane in front of `WGNet` (`internal/core/wgnet.go`) for both Direct Local TUN (`-enable-tun`) and Embedded WireGuard (`-enable-wg`):
+
+- **Realistic `traceroute` / `tracert`:** Each L3 hop (firewall, router, or L3 switch) decrements the IPv4 TTL and synthesizes RFC 792 **ICMP Time Exceeded (Type 11, Code 0)** packets sourced from that hop's ingress interface IP when TTL reaches `0`. Unrouted prefixes return **ICMP Destination Network Unreachable (Type 3, Code 0)**, and downed subnet switches return **ICMP Destination Host Unreachable (Type 3, Code 1)**.
+- **L2 vs. L3 switches:** Switches attached to `network.subnets[].switch` default to `role: switch_l2`—they do not decrement IP TTL (matching real Ethernet switches), while still contributing switching latency and link state. Setting `role: switch_l3` turns a switch into an L3 hop.
+- **Per-vendor initial TTLs & reverse DNS (`PTR`):** Outbound packets are stamped with vendor-appropriate initial TTLs (`128` Windows, `255` Cisco IOS / F5, `64` Linux / PAN-OS / FortiOS) before decrementing across return hops. `internal/core/dns.go` serves `in-addr.arpa` `PTR` records for both endpoint and router transit interface IPs so `traceroute` resolves hostnames at every hop.
+- **Optional FIFO link latency:** Each transit link and switch can configure `latency_ms`, `jitter_ms`, and `loss_pct`. Packets are scheduled through a per-flow FIFO delay queue (`internal/core/topology_delay.go`) so jitter never causes artificial TCP packet reordering. Set `network.latency.enabled: false` (or toggle it live via `POST /_admin/network/latency`) to run simulations at full speed with zero delay while keeping identical multi-hop routes.
+- **Automatic failover:** When `network.routing.mode` is `auto` (the default), Simverse computes weighted shortest-path routing tables (FIBs) per L3 device using each link's `cost`. Taking a primary link down via `PATCH /_admin/network/links/{id}` immediately recomputes FIBs and reroutes traffic over higher-cost backup paths.
+
+!!! info "Transport requirement"
+    Multi-hop L3 routing, TTL decrement, and link latency operate on raw userspace IP packets and require **Direct Local TUN** (`-enable-tun`) or **Embedded WireGuard** (`-enable-wg`). Tier 1 Linux local loopback routes (`ip route add local .../32 dev lo`) and localhost fallback ports remain flat.
+
+See `examples/scenarios/enterprise-network.yaml` for a complete 5-subnet, multi-router, 5-switch reference scenario.

@@ -67,9 +67,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 3. Twin Registry & Fault Injection Engine
+	// 3. Twin Registry, Fault Injection Engine & Virtual Network Topology Engine
 	registry := core.NewRegistry(cfg.TLD)
 	faults := core.NewFaultEngine()
+	topology := core.NewTopologyEngine()
 
 	// Register v0.1 SaaS Twins
 	for _, twin := range []core.SaaSTwin{
@@ -97,9 +98,10 @@ func main() {
 
 	// 4. Scenario Loader & Dynamic Twin Manager (seed initial scenario before binding listeners so any extra devices are registered)
 	loader := scenarios.NewLoader(registry, st, faults)
+	loader.SetTopology(topology)
 	loader.SetCA(ca)
 	loader.SetDeviceCIDR(cfg.DeviceCIDR)
-	if cfg.EnableWG {
+	if cfg.EnableWG || cfg.EnableTUN {
 		srvIP, cliIP := core.DeriveTunnelIPs(cfg.DeviceCIDR)
 		loader.SetReservedIPs(srvIP, cliIP)
 	}
@@ -145,11 +147,40 @@ func main() {
 	}, registry, netRouter, ca, logger)
 	if err != nil {
 		logger.Warn("failed to initialize WireGuard server", "err", err)
-	} else if cfg.EnableWG {
-		if err := wgSrv.Start(ctx); err != nil {
-			logger.Warn("embedded WireGuard failed to start (continuing without WG)", "err", err)
+	} else {
+		wgSrv.SetTopology(topology)
+		if cfg.EnableWG {
+			if err := wgSrv.Start(ctx); err != nil {
+				logger.Warn("embedded WireGuard failed to start (continuing without WG)", "err", err)
+			} else {
+				defer wgSrv.Shutdown()
+			}
+		}
+	}
+
+	// 6b. Direct Local OS TUN Adapter + gVisor Netstack (optional; no WireGuard client needed)
+	var tunSrv *core.TUNServer
+	if cfg.EnableTUN {
+		tunSrv = core.NewTUNServer(core.TUNConfig{
+			Enabled:    cfg.EnableTUN,
+			Name:       cfg.TUNName,
+			DeviceCIDR: cfg.DeviceCIDR,
+			DataDir:    cfg.DataDir,
+			WintunDLL:  cfg.WintunDLL,
+			Ports: core.NetstackPorts{
+				SSHPort:        cfg.DeviceSSHPort,
+				SNMPPort:       cfg.DeviceSNMPPort,
+				HTTPSPort:      cfg.DeviceHTTPPort,
+				SMBPort:        cfg.DeviceSMBPort,
+				WinRMHTTPPort:  cfg.DeviceWinRMHTTPPort,
+				WinRMHTTPSPort: cfg.DeviceWinRMHTTPSPort,
+			},
+		}, registry, netRouter, ca, logger)
+		tunSrv.SetTopology(topology)
+		if err := tunSrv.Start(ctx); err != nil {
+			logger.Warn("embedded local TUN failed to start (continuing without TUN)", "err", err)
 		} else {
-			defer wgSrv.Shutdown()
+			defer tunSrv.Shutdown()
 		}
 	}
 
@@ -159,13 +190,20 @@ func main() {
 		dnsSrv, err = core.NewDNSServer(cfg.DNSAddr, cfg.TLD, cfg.DNSIngressIP, cfg.DNSUpstream, registry, logger)
 		if err != nil {
 			logger.Warn("failed to initialize embedded DNS", "err", err)
-		} else if err := dnsSrv.Start(); err != nil {
-			logger.Warn("embedded DNS failed to bind (continuing; set SIMVERSE_DNS_ADDR or run in Docker)", "addr", cfg.DNSAddr, "err", err)
+		} else {
+			dnsSrv.SetTopology(topology)
+			if err := dnsSrv.Start(); err != nil {
+				logger.Warn("embedded DNS failed to bind (continuing; set SIMVERSE_DNS_ADDR or run in Docker)", "addr", cfg.DNSAddr, "err", err)
+			}
 		}
 	}
 
 	// 8. Control Plane (/_admin) + Host/SNI HTTP/HTTPS Router
 	adminHandler := core.NewAdminHandler(registry, st, faults, ca, loader, wgSrv)
+	adminHandler.SetTopology(topology)
+	if tunSrv != nil {
+		adminHandler.SetTUNProvider(tunSrv)
+	}
 	router := core.NewRouter(registry, faults, st, adminHandler, logger)
 
 	httpSrv := &http.Server{

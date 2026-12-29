@@ -402,7 +402,7 @@ func TestPhase3_EndToEnd_Registry_VFS_PowerShell_CLI_And_WMI(t *testing.T) {
 		"Win32_Share":                       "ADMIN$",
 		"Win32_NetworkAdapterConfiguration": "10.10.0.30",
 		"Win32_GroupUser":                   "Developers",
-		"Win32_BaseBoard":                   "SV-Board-Q35",
+		"Win32_BaseBoard":                   "0P65M1",
 		"Win32_PrinterDriver":               "Microsoft Print To PDF",
 		"Win32_Environment":                 `C:\Program Files\Java\jdk-17`,
 	} {

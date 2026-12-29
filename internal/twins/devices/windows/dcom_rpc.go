@@ -22,6 +22,7 @@ import (
 
 // DCOM / WMI RPC Interface and Class GUIDs (MS-DCOM / MS-WMI).
 const (
+	iidEpmapper                 = "e1af8308-5d1f-11c9-91a4-08002b14a0fa"
 	iidISystemActivator         = "000001a0-0000-0000-c000-000000000046"
 	iidIActivationPropertiesIn  = "000001a2-0000-0000-c000-000000000046"
 	iidIActivationPropertiesOut = "000001a3-0000-0000-c000-000000000046"
@@ -656,6 +657,16 @@ func (s *dcomTCPSession) dispatchDCOM(ctx context.Context, ctxID, opnum uint16, 
 	_ = hasObj
 
 	switch iface {
+	case iidEpmapper:
+		if opnum == 2 { // ept_lookup
+			s.twin.mu.Lock()
+			st := s.twin.loadStateLocked(ctx)
+			s.twin.mu.Unlock()
+			s.twin.recordActivity(ctx, "dcom", "ept_lookup", fmt.Sprintf("/dcom/%d", s.port), s.remoteAddr, 200, "epmap")
+			return buildEptLookupStub(s.twin.ip.String(), st, stub), 0
+		}
+		return nil, 0x1C010002
+
 	case iidISystemActivator:
 		if opnum == 4 { // RemoteCreateInstance
 			return s.handleRemoteCreateInstance(ctx, stub), 0

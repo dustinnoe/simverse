@@ -27,6 +27,9 @@ type Config struct {
 	EnableWG       bool
 	WGListenPort   int
 	WGEndpoint     string
+	EnableTUN      bool
+	TUNName        string
+	WintunDLL      string
 	DeviceSSHPort        int
 	DeviceSNMPPort       int
 	DeviceHTTPPort       int
@@ -57,6 +60,8 @@ func Default() Config {
 		EnableWG:             true,
 		WGListenPort:         51820,
 		WGEndpoint:           "127.0.0.1:51820",
+		EnableTUN:            false,
+		TUNName:              "simverse",
 		DeviceSSHPort:        22,
 		DeviceSNMPPort:       161,
 		DeviceHTTPPort:       443,
@@ -141,6 +146,19 @@ func Load(args []string) (Config, error) {
 	if v := strings.TrimSpace(os.Getenv("SIMVERSE_WG_ENDPOINT")); v != "" {
 		cfg.WGEndpoint = v
 	}
+	if v := strings.TrimSpace(os.Getenv("SIMVERSE_ENABLE_TUN")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return cfg, fmt.Errorf("invalid SIMVERSE_ENABLE_TUN %q: %w", v, err)
+		}
+		cfg.EnableTUN = b
+	}
+	if v := strings.TrimSpace(os.Getenv("SIMVERSE_TUN_NAME")); v != "" {
+		cfg.TUNName = v
+	}
+	if v := strings.TrimSpace(os.Getenv("SIMVERSE_WINTUN_DLL")); v != "" {
+		cfg.WintunDLL = v
+	}
 	if v := strings.TrimSpace(os.Getenv("SIMVERSE_DEVICE_BASE_PORT")); v != "" {
 		p, err := strconv.Atoi(v)
 		if err != nil {
@@ -170,6 +188,9 @@ func Load(args []string) (Config, error) {
 	fs.BoolVar(&cfg.EnableWG, "enable-wg", cfg.EnableWG, "Enable embedded userspace WireGuard + netstack")
 	fs.IntVar(&cfg.WGListenPort, "wg-port", cfg.WGListenPort, "WireGuard UDP listen port")
 	fs.StringVar(&cfg.WGEndpoint, "wg-endpoint", cfg.WGEndpoint, "Public endpoint advertised in /_admin/wg-client.conf")
+	fs.BoolVar(&cfg.EnableTUN, "enable-tun", cfg.EnableTUN, "Enable direct local OS TUN adapter (Wintun/tun/utun; no WireGuard client needed; requires Admin/root)")
+	fs.StringVar(&cfg.TUNName, "tun-name", cfg.TUNName, "Interface name for direct local TUN mode (default: simverse)")
+	fs.StringVar(&cfg.WintunDLL, "wintun-dll", cfg.WintunDLL, "Optional explicit path to wintun.dll on Windows")
 	fs.IntVar(&cfg.DeviceBasePort, "device-base-port", cfg.DeviceBasePort, "Fallback localhost base port when NET_ADMIN is unavailable")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "Log level (debug, info, warn, error)")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "Print version information and exit")

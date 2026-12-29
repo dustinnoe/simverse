@@ -20,6 +20,9 @@ All settings can be supplied via `SIMVERSE_*` environment variables or overridde
 | `SIMVERSE_ENABLE_WG` | `-enable-wg` | `true` | Enable Tier 2 embedded `wireguard-go` + gVisor netstack |
 | `SIMVERSE_WG_PORT` | `-wg-port` | `51820` | WireGuard UDP listen port |
 | `SIMVERSE_WG_ENDPOINT` | `-wg-endpoint` | `127.0.0.1:51820` | Public `host:port` written into `GET /_admin/wg-client.conf` |
+| `SIMVERSE_ENABLE_TUN` | `-enable-tun` | `false` | Enable direct local OS TUN adapter (Wintun on Windows, `/dev/net/tun` on Linux, `utun` on macOS) so the host reaches `SIMVERSE_DEVICE_CIDR` natively with no WireGuard client (requires Administrator/root) |
+| `SIMVERSE_TUN_NAME` | `-tun-name` | `simverse` | Interface name for direct local TUN mode (`utunN` auto-assigned on macOS) |
+| `SIMVERSE_WINTUN_DLL` | `-wintun-dll` | *(auto)* | Optional explicit path to `wintun.dll` on Windows (auto-downloaded and SHA-256 verified into `SIMVERSE_DATA_DIR` if absent) |
 | `SIMVERSE_DEVICE_BASE_PORT` | `-device-base-port` | `22000` | Base port for `127.0.0.1` fallback listeners when `NET_ADMIN` is absent |
 | `SIMVERSE_LOG_LEVEL` | `-log-level` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`) |
 | *(CLI only)* | `-version` | `false` | Print build version, commit, and timestamp, then exit |

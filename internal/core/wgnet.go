@@ -40,6 +40,12 @@ type WGNet struct {
 	closeOnce      sync.Once
 	mtu            int
 
+	topology  *TopologyEngine
+	scheduler *packetScheduler
+
+	injectMu sync.RWMutex
+	closed   bool
+
 	mu    sync.Mutex
 	addrs map[netip.Addr]bool
 	hasV4 bool
@@ -56,9 +62,10 @@ func createWGNet(initialAddrs []netip.Addr, mtu int) (tun.Device, *WGNet, error)
 		ep:             channel.New(1024, uint32(mtu), ""),
 		stack:          stack.New(opts),
 		events:         make(chan tun.Event, 10),
-		incomingPacket: make(chan *buffer.View),
+		incomingPacket: make(chan *buffer.View, 256),
 		closedCh:       make(chan struct{}),
 		mtu:            mtu,
+		scheduler:      newPacketScheduler(),
 		addrs:          make(map[netip.Addr]bool),
 	}
 
@@ -201,21 +208,82 @@ func (n *WGNet) Read(buf [][]byte, sizes []int, offset int) (int, error) {
 	}
 }
 
+// SetTopology attaches an optional multi-hop virtual TopologyEngine to intercept
+// inbound and outbound L3 packets for TTL decrement, ICMP errors, and link latency.
+func (n *WGNet) SetTopology(t *TopologyEngine) {
+	n.injectMu.Lock()
+	n.topology = t
+	n.injectMu.Unlock()
+}
+
+func (n *WGNet) activeTopology() *TopologyEngine {
+	n.injectMu.RLock()
+	t := n.topology
+	n.injectMu.RUnlock()
+	return t
+}
+
+func (n *WGNet) injectRawPacket(packet []byte) error {
+	if len(packet) == 0 {
+		return nil
+	}
+	n.injectMu.RLock()
+	defer n.injectMu.RUnlock()
+	if n.closed {
+		return os.ErrClosed
+	}
+	pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)})
+	switch packet[0] >> 4 {
+	case 4:
+		n.ep.InjectInbound(header.IPv4ProtocolNumber, pkb)
+	case 6:
+		n.ep.InjectInbound(header.IPv6ProtocolNumber, pkb)
+	default:
+		pkb.DecRef()
+		return syscall.EAFNOSUPPORT
+	}
+	return nil
+}
+
+func (n *WGNet) enqueueOutboundView(view *buffer.View) {
+	select {
+	case n.incomingPacket <- view:
+	case <-n.closedCh:
+	}
+}
+
 func (n *WGNet) Write(bufs [][]byte, offset int) (int, error) {
+	topo := n.activeTopology()
 	for _, b := range bufs {
 		packet := b[offset:]
 		if len(packet) == 0 {
 			continue
 		}
-		pkb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)})
-		switch packet[0] >> 4 {
-		case 4:
-			n.ep.InjectInbound(header.IPv4ProtocolNumber, pkb)
-		case 6:
-			n.ep.InjectInbound(header.IPv6ProtocolNumber, pkb)
-		default:
-			pkb.DecRef()
-			return 0, syscall.EAFNOSUPPORT
+		if topo != nil && topo.Active() {
+			res := topo.ForwardInbound(packet)
+			switch res.action {
+			case forwardActionPass:
+				if err := n.injectRawPacket(packet); err != nil {
+					return 0, err
+				}
+			case forwardActionDeliver:
+				p := res.packet
+				n.scheduler.Schedule(res.flow, res.delay, func() {
+					_ = n.injectRawPacket(p)
+				})
+			case forwardActionReply:
+				reply := res.packet
+				n.scheduler.Schedule(res.flow, res.delay, func() {
+					n.enqueueOutboundView(buffer.NewViewWithData(reply))
+				})
+			case forwardActionDrop:
+				// Packet dropped by topology (link down, packet loss, or stealth hop).
+			}
+			continue
+		}
+
+		if err := n.injectRawPacket(packet); err != nil {
+			return 0, err
 		}
 	}
 	return len(bufs), nil
@@ -229,14 +297,35 @@ func (n *WGNet) WriteNotify() {
 	view := pkt.ToView()
 	pkt.DecRef()
 
-	select {
-	case n.incomingPacket <- view:
-	case <-n.closedCh:
+	topo := n.activeTopology()
+	if topo != nil && topo.Active() {
+		raw := view.AsSlice()
+		res := topo.ForwardOutbound(raw)
+		switch res.action {
+		case forwardActionPass:
+			n.enqueueOutboundView(view)
+		case forwardActionDeliver:
+			outPkt := res.packet
+			n.scheduler.Schedule(res.flow, res.delay, func() {
+				n.enqueueOutboundView(buffer.NewViewWithData(outPkt))
+			})
+		case forwardActionDrop:
+			// Return path dropped (link down or loss).
+		}
+		return
 	}
+
+	n.enqueueOutboundView(view)
 }
 
 func (n *WGNet) Close() error {
 	n.closeOnce.Do(func() {
+		n.injectMu.Lock()
+		n.closed = true
+		n.injectMu.Unlock()
+		if n.scheduler != nil {
+			n.scheduler.Close()
+		}
 		close(n.closedCh)
 		n.stack.RemoveNIC(wgNICID)
 		n.stack.Close()

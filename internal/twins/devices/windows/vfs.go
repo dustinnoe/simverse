@@ -447,8 +447,18 @@ func (s *WindowsState) PopulateBaselineFS(seededFiles []FileSeed) error {
 		{`C:\Windows\System32\ntdll.dll`, "NT Layer DLL", true},
 		{`C:\Windows\System32\advapi32.dll`, "Advanced Windows 32 Base API", true},
 		{`C:\Windows\System32\cmd.exe`, "Windows Command Processor", false},
+		{`C:\Windows\System32\smss.exe`, "Windows Session Manager", false},
+		{`C:\Windows\System32\csrss.exe`, "Client Server Runtime Process", false},
+		{`C:\Windows\System32\services.exe`, "Services and Controller app", false},
+		{`C:\Windows\System32\lsass.exe`, "Local Security Authority Process", false},
+		{`C:\Windows\System32\svchost.exe`, "Host Process for Windows Services", false},
+		{`C:\Windows\System32\spoolsv.exe`, "Spooler SubSystem App", false},
+		{`C:\Windows\explorer.exe`, "Windows Explorer", false},
 		{`C:\Windows\System32\win32k.sys`, "Multi-User Win32 Driver", false},
 		{`C:\Windows\System32\drivers\srv2.sys`, "Server SMB 2.xxx Driver", false},
+		{`C:\Windows\System32\drivers\tcpip.sys`, "TCP/IP Driver", false},
+		{`C:\Windows\System32\drivers\ntfs.sys`, "NT File System Driver", false},
+		{`C:\Windows\System32\drivers\http.sys`, "HTTP Protocol Stack", false},
 		{`C:\Windows\System32\dism.exe`, "Deployment Image Servicing and Management", false},
 		{`C:\Windows\System32\wevtutil.exe`, "Eventing Command Line Utility", false},
 		{`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, "Windows PowerShell", false},
@@ -467,11 +477,87 @@ func (s *WindowsState) PopulateBaselineFS(seededFiles []FileSeed) error {
 		}, nil)
 	}
 
+	// .NET Framework 4.8 baseline binaries (checked by microsoft_net_framework_installed.nasl & smb_check_dotnet_rollup.nasl)
+	dotnetDir := `C:\Windows\Microsoft.NET\Framework64\v4.0.30319`
+	if strings.EqualFold(s.OS.Architecture, "x86") {
+		dotnetDir = `C:\Windows\Microsoft.NET\Framework\v4.0.30319`
+	}
+	dotnetVer := s.Security.DotNetVersion
+	if dotnetVer == "" {
+		dotnetVer = "4.8.4084.0"
+	}
+	for _, dll := range []string{"Wminet_utils.dll", "mscorlib.dll", "System.dll"} {
+		s.PutArtifactFile(dotnetDir+`\`+dll, &PEVersionInfo{
+			FileVersion:      dotnetVer,
+			ProductVersion:   dotnetVer,
+			CompanyName:      "Microsoft Corporation",
+			FileDescription:  "Microsoft .NET Framework",
+			InternalName:     dll,
+			OriginalFilename: dll,
+			ProductName:      "Microsoft .NET Framework",
+			IsDLL:            true,
+		}, nil)
+	}
+
+	// Windows Defender binaries (checked by microsoft_windows_defender_win_installed.nbin)
+	def := s.effectiveDefender()
+	s.PutArtifactFile(`C:\Program Files\Windows Defender\MpCmdRun.exe`, &PEVersionInfo{
+		FileVersion:      def.ProductVersion,
+		ProductVersion:   def.ProductVersion,
+		CompanyName:      "Microsoft Corporation",
+		FileDescription:  "Microsoft Malware Protection Command Line Utility",
+		InternalName:     "MpCmdRun.exe",
+		OriginalFilename: "MpCmdRun.exe",
+		ProductName:      "Microsoft Windows Operating System",
+	}, nil)
+	s.PutArtifactFile(`C:\ProgramData\Microsoft\Windows Defender\Platform\MsMpEng.exe`, &PEVersionInfo{
+		FileVersion:      def.ProductVersion,
+		ProductVersion:   def.ProductVersion,
+		CompanyName:      "Microsoft Corporation",
+		FileDescription:  "Antimalware Service Executable",
+		InternalName:     "MsMpEng.exe",
+		OriginalFilename: "MsMpEng.exe",
+		ProductName:      "Microsoft Windows Operating System",
+	}, nil)
+	s.PutArtifactFile(`C:\ProgramData\Microsoft\Windows Defender\Definition Updates\Default\mpengine.dll`, &PEVersionInfo{
+		FileVersion:      def.EngineVersion,
+		ProductVersion:   def.EngineVersion,
+		CompanyName:      "Microsoft Corporation",
+		FileDescription:  "Microsoft Malware Protection Engine",
+		InternalName:     "mpengine.dll",
+		OriginalFilename: "mpengine.dll",
+		ProductName:      "Microsoft Malware Protection",
+		IsDLL:            true,
+	}, nil)
+
 	// Standard Windows prodspec.ini and hosts file over C$/ADMIN$
-	prodspec := fmt.Sprintf("[SMS Inventory Identification]\r\nVersion=1.0\r\n\r\n[Product Specification]\r\nProduct=%s\r\nVersion=%d.%d\r\nLocalization=English\r\nServicePackNumber=0\r\nBitVersion=64\r\n",
-		s.OS.ProductName, s.OS.MajorVersion, s.OS.MinorVersion)
+	bitVer := 64
+	if strings.EqualFold(s.OS.Architecture, "x86") {
+		bitVer = 32
+	}
+	prodspec := fmt.Sprintf("[SMS Inventory Identification]\r\nVersion=1.0\r\n\r\n[Product Specification]\r\nProduct=%s\r\nVersion=%d.%d\r\nLocalization=English\r\nServicePackNumber=0\r\nBitVersion=%d\r\n",
+		s.OS.ProductName, s.OS.MajorVersion, s.OS.MinorVersion, bitVer)
 	s.PutFile(`C:\Windows\System32\prodspec.ini`, []byte(prodspec))
-	s.PutFile(`C:\Windows\System32\drivers\etc\hosts`, []byte("# Copyright (c) 1993-2009 Microsoft Corp.\r\n127.0.0.1       localhost\r\n::1             localhost\r\n"))
+	hostsBody := "# Copyright (c) 1993-2009 Microsoft Corp.\r\n127.0.0.1       localhost\r\n::1             localhost\r\n"
+	if s.IP != "" && s.ComputerName != "" {
+		hostEntry := strings.ToLower(s.ComputerName)
+		if s.DNSDomain != "" {
+			hostEntry = hostEntry + "." + s.DNSDomain + " " + hostEntry
+		}
+		hostsBody += fmt.Sprintf("%s    %s\r\n", s.IP, hostEntry)
+	}
+	s.PutFile(`C:\Windows\System32\drivers\etc\hosts`, []byte(hostsBody))
+
+	// Ensure root directories for any extra volumes in Storage.Volumes
+	for _, v := range s.effectiveVolumes() {
+		dl := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(v.DriveLetter), `\`))
+		if dl != "" && !strings.EqualFold(dl, "C:") {
+			if !strings.HasSuffix(dl, ":") {
+				dl += ":"
+			}
+			s.EnsureDir(dl + `\`)
+		}
+	}
 
 	// Scheduled Task XML files under C:\Windows\System32\Tasks\
 	for _, task := range s.ScheduledTasks {
@@ -537,6 +623,23 @@ func (s *WindowsState) PopulateBaselineFS(seededFiles []FileSeed) error {
 			node := s.PutArtifactFile(pePath, peInfo, nil)
 			if sw.Authenticode != nil {
 				node.Authenticode = sw.Authenticode
+			}
+			// For Java/JDK installs where pe_binary is java.exe and install_dir is the JDK root,
+			// also populate <install_dir>\bin\java.exe and <install_dir>\release so Nessus Java detectors match.
+			if strings.EqualFold(fname, "java.exe") && sw.InstallDir != "" && !strings.HasSuffix(strings.ToLower(strings.TrimRight(sw.InstallDir, `\`)), `\bin`) {
+				jdkRoot := strings.TrimRight(sw.InstallDir, `\`)
+				binCopy := *peInfo
+				binNode := s.PutArtifactFile(jdkRoot+`\bin\java.exe`, &binCopy, nil)
+				if sw.Authenticode != nil {
+					binNode.Authenticode = sw.Authenticode
+				}
+				osArch := "x86_64"
+				if strings.EqualFold(sw.Arch, "x86") {
+					osArch = "x86"
+				}
+				relText := fmt.Sprintf("IMPLEMENTOR=%q\r\nIMPLEMENTOR_VERSION=%q\r\nJAVA_VERSION=%q\r\nOS_ARCH=%q\r\nOS_NAME=\"Windows\"\r\n",
+					pub, sw.Version, sw.Version, osArch)
+				s.PutFile(jdkRoot+`\release`, []byte(relText))
 			}
 		}
 		if sw.JARPath != "" {

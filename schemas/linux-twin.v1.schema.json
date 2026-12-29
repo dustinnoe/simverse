@@ -1,0 +1,345 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://simverse.dev/schemas/linux-twin.v1.schema.json",
+  "title": "Simverse Linux Twin Configuration (v1)",
+  "description": "Versioned declarative configuration schema for a Simverse Linux device twin. All fields are optional and layer cleanly over intelligent OS and hardware presets.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": ["v1"],
+      "default": "v1",
+      "description": "Configuration schema version. Defaults to 'v1' when omitted."
+    },
+    "os_profile": {
+      "type": "string",
+      "enum": ["ubuntu_24_04", "ubuntu_22_04", "debian_12", "rhel_9", "rocky_9"],
+      "default": "ubuntu_24_04",
+      "description": "Built-in Linux distribution and kernel baseline preset."
+    },
+    "os": {
+      "type": "object",
+      "description": "Optional field-level overrides on top of os_profile.",
+      "properties": {
+        "id": { "type": "string" },
+        "pretty_name": { "type": "string" },
+        "name": { "type": "string" },
+        "version_id": { "type": "string" },
+        "version": { "type": "string" },
+        "version_codename": { "type": "string" },
+        "id_like": { "type": "string" },
+        "debian_version": { "type": "string" },
+        "redhat_release": { "type": "string" },
+        "kernel_release": { "type": "string" },
+        "kernel_version": { "type": "string" },
+        "arch": { "type": "string", "examples": ["x86_64", "aarch64"] },
+        "pkg_manager": { "type": "string", "enum": ["dpkg", "rpm"] },
+        "ssh_banner": { "type": "string" }
+      }
+    },
+    "hostname": {
+      "type": "string",
+      "description": "Short Linux hostname (overrides the short label derived from DeviceSpec.hostname)."
+    },
+    "kernel_release": {
+      "type": "string",
+      "description": "Shorthand override for os.kernel_release."
+    },
+    "timezone": {
+      "type": "string",
+      "description": "Shorthand IANA timezone override for clock.timezone (e.g. 'America/Chicago')."
+    },
+    "hardware_profile": {
+      "type": "string",
+      "enum": ["bare_metal", "vmware", "qemu", "aws_ec2", "azure"],
+      "default": "bare_metal",
+      "description": "Coherent hardware, SMBIOS/DMI, firmware, and virtualization preset."
+    },
+    "hardware": {
+      "type": "object",
+      "description": "Optional field-level overrides on top of hardware_profile.",
+      "properties": {
+        "preset": { "type": "string", "enum": ["bare_metal", "vmware", "qemu", "aws_ec2", "azure"] },
+        "cpus": { "type": "integer", "minimum": 1 },
+        "cpu_model": { "type": "string" },
+        "memory_kb": { "type": "integer", "minimum": 65536 },
+        "swap_kb": { "type": "integer", "minimum": 0 },
+        "sys_vendor": { "type": "string" },
+        "product_name": { "type": "string" },
+        "product_version": { "type": "string" },
+        "product_serial": { "type": "string" },
+        "product_uuid": { "type": "string" },
+        "bios_vendor": { "type": "string" },
+        "bios_version": { "type": "string" },
+        "bios_date": { "type": "string" },
+        "board_vendor": { "type": "string" },
+        "board_name": { "type": "string" },
+        "chassis_type": { "type": "string" },
+        "chassis_code": { "type": "string" },
+        "asset_tag": { "type": "string" },
+        "virtualized": { "type": "boolean" },
+        "hypervisor_uuid": { "type": "string" },
+        "uefi": { "type": "boolean" },
+        "secure_boot": { "type": "boolean" }
+      }
+    },
+    "clock": {
+      "type": "object",
+      "description": "System timezone, clock offset or fixed timestamp, NTP status, and uptime.",
+      "properties": {
+        "timezone": { "type": "string", "default": "Etc/UTC", "examples": ["Etc/UTC", "America/Chicago", "Europe/London"] },
+        "time_offset": { "type": "string", "examples": ["-2h", "+15m", "-1d4h"] },
+        "fixed_time": { "type": "string", "format": "date-time" },
+        "ntp_synced": { "type": "boolean", "default": true },
+        "ntp_service": { "type": "string", "enum": ["active", "inactive"], "default": "active" },
+        "uptime": { "type": "string", "examples": ["14d6h", "48h30m"] }
+      }
+    },
+    "network": {
+      "type": "object",
+      "description": "Multi-NIC interfaces, IPv4/IPv6 addresses, routing table, and DNS resolver settings. The primary Simverse virtual IP remains bound on DeviceSpec.ip.",
+      "properties": {
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "examples": ["eth0", "ens192", "ens224"] },
+              "addresses": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "IPv4 or IPv6 addresses in CIDR notation (e.g. '10.10.0.20/16', '192.168.50.20/24', 'fe80::1/64')."
+              },
+              "mac": { "type": "string" },
+              "mtu": { "type": "integer", "minimum": 68, "default": 1500 },
+              "state": { "type": "string", "enum": ["UP", "DOWN"], "default": "UP" }
+            }
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["destination", "dev"],
+            "properties": {
+              "destination": { "type": "string", "examples": ["default", "10.10.0.0/16", "192.168.50.0/24"] },
+              "gateway": { "type": "string" },
+              "dev": { "type": "string" },
+              "src": { "type": "string" },
+              "metric": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "dns": {
+          "type": "object",
+          "properties": {
+            "nameservers": { "type": "array", "items": { "type": "string" } },
+            "search": { "type": "array", "items": { "type": "string" } },
+            "options": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "description": "Block devices (lsblk) and mounted filesystems (/proc/mounts, mount, df, find -fstype).",
+      "properties": {
+        "disks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "size"],
+            "properties": {
+              "name": { "type": "string", "examples": ["sda", "sdb", "nvme0n1"] },
+              "size": { "type": "string", "examples": ["40G", "500G"] },
+              "type": { "type": "string", "default": "disk" },
+              "partitions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "size"],
+                  "properties": {
+                    "name": { "type": "string" },
+                    "size": { "type": "string" },
+                    "mountpoint": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "mounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["device", "mountpoint", "fstype"],
+            "properties": {
+              "device": { "type": "string" },
+              "mountpoint": { "type": "string" },
+              "fstype": { "type": "string", "examples": ["ext4", "xfs", "tmpfs", "nfs4"] },
+              "options": { "type": "string", "default": "rw,relatime" },
+              "size_kb": { "type": "integer", "minimum": 0 },
+              "used_pct": { "type": "integer", "minimum": 0, "maximum": 100 }
+            }
+          }
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "description": "SSH daemon settings, sysctl kernel parameters, login.defs password policy, SELinux mode, kernel modules, and pending reboot packages.",
+      "properties": {
+        "sshd": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "sysctl": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "login_defs": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "selinux": {
+          "type": "string",
+          "enum": ["disabled", "permissive", "enforcing"]
+        },
+        "kernel_modules": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "reboot_required_pkgs": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "ssh_enabled": { "type": "boolean", "default": true },
+    "ssh_banner": { "type": "string" },
+    "allow_passwords": { "type": "boolean", "default": true },
+    "users": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["username"],
+        "properties": {
+          "username": { "type": "string" },
+          "password": { "type": "string" },
+          "uid": { "type": "integer", "minimum": 0 },
+          "gid": { "type": "integer", "minimum": 0 },
+          "home": { "type": "string" },
+          "shell": { "type": "string", "default": "/bin/bash" },
+          "groups": { "type": "array", "items": { "type": "string" } },
+          "authorized_keys": { "type": "array", "items": { "type": "string" } },
+          "locked": { "type": "boolean", "default": false }
+        }
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "gid"],
+        "properties": {
+          "name": { "type": "string" },
+          "gid": { "type": "integer", "minimum": 0 },
+          "members": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "active": { "type": "string", "enum": ["active", "inactive", "failed"], "default": "active" },
+          "enabled": { "type": "string", "enum": ["enabled", "disabled"], "default": "enabled" },
+          "pid": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "packages_mode": {
+      "type": "string",
+      "enum": ["merge", "replace"],
+      "default": "merge",
+      "description": "Whether scenario packages merge into or replace the OS profile's baseline package list."
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "version"],
+        "properties": {
+          "name": { "type": "string" },
+          "version": { "type": "string" },
+          "arch": { "type": "string" },
+          "description": { "type": "string" },
+          "source_package": { "type": "string" },
+          "files": { "type": "array", "items": { "type": "string" } },
+          "cli_responses": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      }
+    },
+    "remove_packages": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "processes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pid", "user", "command"],
+        "properties": {
+          "pid": { "type": "integer", "minimum": 1 },
+          "ppid": { "type": "integer", "minimum": 0 },
+          "user": { "type": "string" },
+          "command": { "type": "string" },
+          "exe": { "type": "string" }
+        }
+      }
+    },
+    "listening_ports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["proto", "addr", "port"],
+        "properties": {
+          "proto": { "type": "string", "enum": ["tcp", "udp", "tcp6", "udp6"] },
+          "addr": { "type": "string" },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "process": { "type": "string" },
+          "pid": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string" },
+          "content": { "type": "string" },
+          "content_base64": { "type": "string" },
+          "mode": { "type": "string", "examples": ["0644", "0600", "0755", "4755"] },
+          "owner": { "type": "string" },
+          "group": { "type": "string" },
+          "symlink": { "type": "string" }
+        }
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  }
+}
