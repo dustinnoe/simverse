@@ -1053,6 +1053,8 @@ code, pre, .mono { font-family: var(--font-mono); }
 .twin-kind.saas { background: var(--lime-dim); color: var(--lime-bright); }
 .twin-kind.device { background: var(--indigo-dim); color: var(--indigo-bright); }
 .twin-kind.endpoint { background: rgba(34, 211, 238, 0.14); color: #67e8f9; }
+.twin-kind.iot { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+.twin-kind.infra { background: rgba(168, 85, 247, 0.16); color: #d8b4fe; }
 .twin-kind.ext { background: var(--orange-dim); color: var(--orange-bright); }
 
 .twin-addr { font-size: 0.72rem; color: var(--ink-2); }
@@ -1110,6 +1112,9 @@ code, pre, .mono { font-family: var(--font-mono); }
 .fidelity-badge.net { background: var(--indigo-dim); color: var(--indigo-bright); }
 .fidelity-badge.win { background: rgba(34, 211, 238, 0.14); color: #67e8f9; }
 .fidelity-badge.lin { background: var(--lime-dim); color: var(--lime-bright); }
+.fidelity-badge.iot { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+.fidelity-badge.infra { background: rgba(168, 85, 247, 0.16); color: #d8b4fe; }
+.fidelity-badge.sec { background: var(--orange-dim); color: var(--orange-bright); }
 
 .fidelity-sub {
   font-size: 0.68rem;

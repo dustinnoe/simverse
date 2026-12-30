@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LANDING_DIR = ROOT / "landing"
 SITE_DIR = ROOT / "site"
 DOCS_OUT_DIR = SITE_DIR / "docs"
-DEFAULT_RELEASE_TAG = "v0.1.0-alpha.3"
+DEFAULT_RELEASE_TAG = "v0.1.0-alpha.4"
 RELEASE_URL_BASE = "https://github.com/dustinnoe/simverse/releases/tag/"
 
 

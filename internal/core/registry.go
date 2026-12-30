@@ -58,6 +58,77 @@ type DCOMTwin interface {
 	HandleDCOM(ctx context.Context, conn net.Conn, port int) error
 }
 
+// CustomPort describes an additional L4/L7 listener port exposed by a DeviceTwin
+// beyond the standard built-in ports (SSH, SNMP, HTTPS, SMB, WinRM, DCOM).
+type CustomPort struct {
+	Name    string // Protocol identifier, e.g. "postgres", "mqtt", "modbus", "ldap", "http", "ipmi"
+	Network string // "tcp" | "udp" | "http" | "https"
+	Port    uint16 // Standard virtual IP port (1..65535)
+}
+
+// CustomPortsTwin is an optional DeviceTwin capability allowing a device to declare
+// arbitrary TCP, UDP, HTTP, or HTTPS listeners on its virtual IP and fallback ports.
+type CustomPortsTwin interface {
+	CustomPorts() []CustomPort
+}
+
+// CustomTCPTwin handles raw TCP connections accepted on a CustomPort with Network == "tcp".
+type CustomTCPTwin interface {
+	HandleCustomTCP(ctx context.Context, port uint16, conn net.Conn) error
+}
+
+// CustomUDPTwin handles UDP datagrams received on a CustomPort with Network == "udp".
+type CustomUDPTwin interface {
+	HandleCustomUDP(ctx context.Context, port uint16, remoteAddr net.Addr, pkt []byte) ([]byte, error)
+}
+
+// CustomHTTPTwin handles HTTP/HTTPS requests received on a CustomPort with Network == "http" or "https".
+// If a CustomPortsTwin declares an "http"/"https" port without implementing CustomHTTPTwin,
+// requests fall back to DeviceTwin.HandleHTTP.
+type CustomHTTPTwin interface {
+	HandleCustomHTTP(port uint16, w http.ResponseWriter, r *http.Request)
+}
+
+// DeviceCustomPorts returns the normalized, deduplicated custom ports declared by dev.
+func DeviceCustomPorts(dev DeviceTwin) []CustomPort {
+	cpTwin, ok := dev.(CustomPortsTwin)
+	if !ok {
+		return nil
+	}
+	raw := cpTwin.CustomPorts()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]CustomPort, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, p := range raw {
+		if p.Port == 0 {
+			continue
+		}
+		netw := strings.ToLower(strings.TrimSpace(p.Network))
+		switch netw {
+		case "tcp", "udp", "http", "https":
+		default:
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(p.Name))
+		if name == "" {
+			name = fmt.Sprintf("%s_%d", netw, p.Port)
+		}
+		key := fmt.Sprintf("%s:%d", netw, p.Port)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, CustomPort{
+			Name:    name,
+			Network: netw,
+			Port:    p.Port,
+		})
+	}
+	return out
+}
+
 // DedicatedIPTwin indicates that a device twin must only be exposed on its own dedicated
 // virtual IP address (standard ports) and must never allocate localhost alternate fallback ports.
 type DedicatedIPTwin interface {
@@ -163,6 +234,41 @@ type Registry struct {
 	devicesByHost map[string]DeviceTwin
 	fallbackPorts map[string]map[string]string // deviceID -> proto -> "127.0.0.1:port"
 	observers     []func()
+	telemetry     *TelemetryBus
+}
+
+// SetTelemetryBus attaches a shared TelemetryBus to the Registry and wires it into
+// all currently registered and future TelemetryAware twins.
+func (r *Registry) SetTelemetryBus(bus *TelemetryBus) {
+	r.mu.Lock()
+	r.telemetry = bus
+	saasList := make([]SaaSTwin, 0, len(r.saasByName))
+	for _, t := range r.saasByName {
+		saasList = append(saasList, t)
+	}
+	devList := make([]DeviceTwin, 0, len(r.devicesByID))
+	for _, d := range r.devicesByID {
+		devList = append(devList, d)
+	}
+	r.mu.Unlock()
+
+	for _, t := range saasList {
+		if ta, ok := t.(TelemetryAware); ok {
+			ta.SetTelemetryBus(bus)
+		}
+	}
+	for _, d := range devList {
+		if ta, ok := d.(TelemetryAware); ok {
+			ta.SetTelemetryBus(bus)
+		}
+	}
+}
+
+// TelemetryBus returns the Registry's shared TelemetryBus, if configured.
+func (r *Registry) TelemetryBus() *TelemetryBus {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.telemetry
 }
 
 // NewRegistry creates an empty twin registry bound to the configured TLD.
@@ -224,6 +330,12 @@ func (r *Registry) RegisterSaaS(t SaaSTwin) error {
 	r.saasByName[name] = t
 	for _, norm := range hosts {
 		r.saasByHost[norm] = t
+	}
+	bus := r.telemetry
+	if bus != nil {
+		if ta, ok := t.(TelemetryAware); ok {
+			ta.SetTelemetryBus(bus)
+		}
 	}
 	return nil
 }
@@ -307,9 +419,15 @@ func (r *Registry) RegisterDevice(d DeviceTwin) error {
 	if notifier, ok := d.(ServiceChangeNotifier); ok {
 		notifier.SetServiceChangeHook(r.NotifyDevicesChanged)
 	}
+	bus := r.telemetry
 	observers := slices.Clone(r.observers)
 	r.mu.Unlock()
 
+	if bus != nil {
+		if ta, ok := d.(TelemetryAware); ok {
+			ta.SetTelemetryBus(bus)
+		}
+	}
 	for _, fn := range observers {
 		fn()
 	}
@@ -512,6 +630,9 @@ func (r *Registry) buildDeviceSummaryLocked(d DeviceTwin) DeviceSummary {
 		if DeviceServiceEnabled(d, proto) {
 			active[proto] = port
 		}
+	}
+	for _, cp := range DeviceCustomPorts(d) {
+		active[cp.Name] = int(cp.Port)
 	}
 	return DeviceSummary{
 		ID:            d.ID(),

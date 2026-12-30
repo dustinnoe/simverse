@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Simverse — Deterministic Enterprise Network, Endpoint &amp; SaaS Simulation Engine</title>
-  <meta name="description" content="Simverse simulates 7 enterprise network device vendors (86 profiles), high-fidelity Linux & Windows endpoints, multi-hop routed topologies, and stateful SaaS APIs behind *.simverse and 10.10.0.0/16 inside a single Go binary — built for testing production network tools, automation, and CI/CD pipelines.">
-  <meta name="simverse-release" content="v0.1.0-alpha.3">
+  <title>Simverse — Deterministic Enterprise Network, Endpoint, IoT &amp; SaaS Simulation Engine</title>
+  <meta name="description" content="Simverse simulates 71 built-in digital twins — 21 dedicated-IP device and infrastructure classes (149 profiles across network gear, Linux/Windows/macOS, IoT/ICS, BMC, printers, VoIP/UPS, databases, AD DC, Kubernetes, storage &amp; web apps) and 50 stateful SaaS, Cloud IaaS &amp; SecOps control planes inside one static Go binary.">
+  <meta name="simverse-release" content="v0.1.0-alpha.4">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -29,7 +29,7 @@
             </svg>
             <span class="brand-word">SIMVERSE</span>
           </a>
-          <a class="brand-tag" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.3" target="_blank" rel="noopener noreferrer" title="Latest GitHub release" data-release-tag>v0.1.0-alpha.3</a>
+          <a class="brand-tag" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.4" target="_blank" rel="noopener noreferrer" title="Latest GitHub release" data-release-tag>v0.1.0-alpha.4</a>
         </div>
 
         <nav class="nav-links" aria-label="Primary navigation">
@@ -62,9 +62,9 @@
             <div class="hero-copy">
               <div class="telemetry-strip">
                 <span class="live-indicator"></span>
-                <span class="strip-item">RELEASE <a class="release-inline" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.3" target="_blank" rel="noopener noreferrer" data-release-tag>v0.1.0-alpha.3</a></span>
+                <span class="strip-item">RELEASE <a class="release-inline" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.4" target="_blank" rel="noopener noreferrer" data-release-tag>v0.1.0-alpha.4</a></span>
                 <span class="sep">/</span>
-                <span class="strip-item"><strong>12 TWINS</strong> &middot; <strong>86 PROFILES</strong></span>
+                <span class="strip-item"><strong>71 TWINS</strong> &middot; <strong>149 PROFILES</strong></span>
                 <span class="sep">/</span>
                 <span class="strip-item">CIDR <strong>10.10.0.0/16</strong></span>
                 <span class="sep">/</span>
@@ -72,15 +72,15 @@
               </div>
 
               <h1>
-                Enterprise networks, endpoints &amp; SaaS twins.
+                Full-stack enterprise infrastructure &amp; SaaS twins.
                 <span class="accent-lime">Zero blast radius.</span>
               </h1>
 
               <p class="hero-lead">
-                Simulate multi-vendor enterprise infrastructure&mdash;7 network appliance families,
-                high-fidelity Windows and Linux hosts, multi-hop routed topologies, and stateful SaaS APIs&mdash;inside
-                one compiled Go binary. Built for testing production network tools, configuration management, observability pipelines,
-                IT automation, and CI/CD workflows without virtual machine sprawl.
+                Simulate complete enterprise environments&mdash;<strong>21 device &amp; infrastructure classes</strong>
+                (7 network appliance vendors, Windows/Linux/macOS endpoints, IoT &amp; OT/ICS PLCs, BMCs, printers, VoIP/UPS,
+                databases, Active Directory DC, Kubernetes, storage, and web apps) plus <strong>50 stateful SaaS, Cloud IaaS &amp; SecOps APIs</strong>&mdash;inside
+                one static Go binary. Built for testing security automation, discovery tools, observability pipelines, IT workflows, and CI/CD without VM sprawl.
               </p>
 
               <div class="hero-actions">
@@ -108,32 +108,36 @@
             <aside class="hero-rack reticle-box" aria-label="Simverse Runtime Summary">
               <div class="rack-head">
                 <span class="mono">SIMVERSED // RUNTIME MANIFEST</span>
-                <span class="status-tag ok" data-release-tag>v0.1.0-alpha.3</span>
+                <span class="status-tag ok" data-release-tag>v0.1.0-alpha.4</span>
               </div>
               <div class="rack-rows">
                 <div class="rack-row">
-                  <span class="rack-key">NETWORK FLEET</span>
-                  <span class="rack-val mono">7 vendors &middot; 86 appliance profiles</span>
+                  <span class="rack-key">BUILT-IN FLEET</span>
+                  <span class="rack-val mono">71 twins &middot; 149 device &amp; OS profiles</span>
                 </div>
                 <div class="rack-row">
-                  <span class="rack-key">ENDPOINT TWINS</span>
-                  <span class="rack-val mono">Linux (v1) &middot; Windows SMB/WMI/WinRM</span>
+                  <span class="rack-key">DEVICE CLASSES</span>
+                  <span class="rack-val mono">21 classes (Net, OS, IoT/ICS, DB, AD, K8s)</span>
                 </div>
                 <div class="rack-row">
-                  <span class="rack-key">SAAS TWINS</span>
-                  <span class="rack-val mono">github &middot; jira &middot; slack (*.simverse)</span>
+                  <span class="rack-key">SAAS &amp; CLOUD</span>
+                  <span class="rack-val mono">50 APIs (M365, Google, Okta, AWS, SIEM, EDR)</span>
+                </div>
+                <div class="rack-row">
+                  <span class="rack-key">WIRE PROTOCOLS</span>
+                  <span class="rack-val mono">25+ L4/L7 (SSH, SMB, SQL, LDAP, MQTT, Modbus)</span>
                 </div>
                 <div class="rack-row">
                   <span class="rack-key">L3 TOPOLOGY</span>
                   <span class="rack-val mono">Multi-hop routing &middot; TTL/ICMP &middot; Failover</span>
                 </div>
                 <div class="rack-row">
-                  <span class="rack-key">VIRTUAL TUNNEL</span>
-                  <span class="rack-val mono">Local TUN (Wintun/tun) + WireGuard</span>
+                  <span class="rack-key">TELEMETRY BUS</span>
+                  <span class="rack-val mono">/_admin/events &rarr; live SIEM ingestion</span>
                 </div>
                 <div class="rack-row">
-                  <span class="rack-key">DNS &amp; TLS CA</span>
-                  <span class="rack-val mono">Split-DNS :53 &middot; Dynamic SNI + Appliance Certs</span>
+                  <span class="rack-key">VIRTUAL TUNNEL</span>
+                  <span class="rack-val mono">Local TUN (Wintun/tun) + WireGuard</span>
                 </div>
                 <div class="rack-row">
                   <span class="rack-key">STATE ENGINE</span>
@@ -294,43 +298,45 @@
         <div class="container">
           <div class="section-head">
             <span class="eyebrow">02 // Simulated Enterprise Fleet</span>
-            <h2>12 built-in twins spanning 7 network vendors, Linux, Windows &amp; SaaS</h2>
+            <h2>71 built-in twins spanning 21 device classes &amp; 50 SaaS/Cloud control planes</h2>
             <p>
-              Spin up an entire multi-vendor data center, campus, branch, and SaaS stack in seconds with zero hypervisors or vendor OVA licenses.
-              Load and unload any twin dynamically at runtime via <code>POST/DELETE /_admin/twins/devices</code> or declarative YAML scenarios.
+              Spin up an entire multi-vendor data center, campus, branch, OT plant, cloud control plane, and SaaS stack in seconds with zero hypervisors or vendor OVA licenses.
+              Load and unload any twin dynamically at runtime via <code>POST/DELETE /_admin/twins/devices</code>, <code>/_admin/twins/saas</code>, or declarative YAML scenarios.
             </p>
           </div>
 
           <!-- Fleet Metrics Strip -->
           <div class="metrics-strip reticle-box">
             <div class="metric-cell">
-              <span class="metric-num mono">7</span>
-              <span class="metric-label">Enterprise Network Vendors</span>
+              <span class="metric-num mono">71</span>
+              <span class="metric-label">Total Built-In Digital Twins</span>
             </div>
             <div class="metric-cell">
-              <span class="metric-num mono">86</span>
-              <span class="metric-label">Hardware &amp; VM Appliance Profiles</span>
+              <span class="metric-num mono">149</span>
+              <span class="metric-label">Device, Appliance &amp; OS Profiles</span>
             </div>
             <div class="metric-cell">
-              <span class="metric-num mono">10</span>
-              <span class="metric-label">Cisco OS Families Emulated</span>
+              <span class="metric-num mono">50</span>
+              <span class="metric-label">SaaS, Cloud IaaS &amp; SecOps APIs</span>
             </div>
             <div class="metric-cell">
-              <span class="metric-num mono">v1</span>
-              <span class="metric-label">Declarative Linux &amp; Windows Schemas</span>
+              <span class="metric-num mono">21</span>
+              <span class="metric-label">Dedicated-IP Device &amp; Infra Classes</span>
             </div>
             <div class="metric-cell metric-cell-wide">
-              <span class="metric-num mono">3</span>
-              <span class="metric-label">Stateful SaaS API Twins</span>
+              <span class="metric-num mono">25+</span>
+              <span class="metric-label">Wire-Level L4 &amp; L7 Protocols</span>
             </div>
           </div>
 
           <!-- Category Filter Bar -->
           <div class="filter-bar" role="tablist" aria-label="Filter simulated twins by category">
-            <button type="button" class="filter-pill active" role="tab" aria-selected="true" data-twin-filter="all">All Twins (12)</button>
+            <button type="button" class="filter-pill active" role="tab" aria-selected="true" data-twin-filter="all">All Fleet (71)</button>
             <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="network">Network Appliances (7)</button>
-            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="endpoint">Linux &amp; Windows (2)</button>
-            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="saas">SaaS APIs (3)</button>
+            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="endpoint">Endpoints &amp; OS (3)</button>
+            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="iot">IoT, OT/ICS &amp; Peripherals (5)</button>
+            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="infra">Data, AD &amp; Compute (6)</button>
+            <button type="button" class="filter-pill" role="tab" aria-selected="false" data-twin-filter="saas">SaaS, Cloud &amp; SecOps (50)</button>
           </div>
 
           <div class="twin-grid" id="twin-grid">
@@ -480,44 +486,263 @@
               <a class="twin-link" href="./docs/twins/linux/">Linux Twin Reference &rarr;</a>
             </article>
 
-            <!-- SaaS Twins (3) -->
-            <article class="twin-card" data-category="saas">
+            <article class="twin-card twin-card-featured" data-category="endpoint">
               <div class="twin-top">
-                <span class="twin-kind saas">SAAS // HTTPS</span>
-                <code class="twin-addr">github.simverse</code>
+                <span class="twin-kind endpoint">ENDPOINT // 4 PROFILES</span>
+                <code class="twin-addr">macos</code>
               </div>
-              <h3>GitHub Twin</h3>
-              <p>Repositories, issues, comments, pull requests &amp; merges, collaborator management, PAT revocation, and real outbound HTTP webhook delivery.</p>
+              <h3>macOS Endpoint</h3>
+              <p>
+                macOS Sequoia 15, Sonoma 14, Ventura 13, and Intel MacBook profiles over OpenSSH (<code>zsh</code>, <code>sw_vers</code>,
+                <code>system_profiler</code>, <code>launchctl</code>, <code>dscl</code>, <code>brew</code>, <code>profiles</code> MDM, SIP/FileVault) plus VNC/ARD.
+              </p>
               <div class="twin-specs">
-                <span>REST v3</span><span>Webhooks</span><span>Tokens</span>
+                <span>OpenSSH :22</span><span>VNC/ARD :5900</span><span>MDM / plist</span>
               </div>
-              <a class="twin-link" href="./docs/twins/github/">GitHub Twin Reference &rarr;</a>
+              <a class="twin-link" href="./docs/twins/macos/">macOS Twin Reference &rarr;</a>
+            </article>
+
+            <!-- IoT, OT/ICS, BMC & Peripherals (5) -->
+            <article class="twin-card" data-category="iot">
+              <div class="twin-top">
+                <span class="twin-kind iot">IOT // 5 PROFILES</span>
+                <code class="twin-addr">iot</code>
+              </div>
+              <h3>IoT &amp; Smart-Building Devices</h3>
+              <p>
+                AXIS P3265 IP camera, Hikvision NVR, MQTT gateway, HID VertX badge controller, and HVAC thermostat
+                with real MQTT 3.1.1 broker, RTSP streaming handshake, BACnet/IP Who-Is/I-Am, ONVIF SOAP, and SNMP.
+              </p>
+              <div class="twin-specs">
+                <span>MQTT :1883</span><span>RTSP :554</span><span>BACnet :47808</span><span>ONVIF</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/iot/">IoT Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="iot">
+              <div class="twin-top">
+                <span class="twin-kind iot">OT / ICS // 4 PROFILES</span>
+                <code class="twin-addr">ics</code>
+              </div>
+              <h3>OT / ICS PLCs &amp; SCADA HMI</h3>
+              <p>
+                Siemens SIMATIC S7-1500, Rockwell ControlLogix 5580, Schneider Modicon M580, and SCADA HMI
+                with stateful Modbus TCP coils/registers, S7comm ISO-on-TCP, OPC-UA binary, EtherNet/IP, and HMI REST API.
+              </p>
+              <div class="twin-specs">
+                <span>Modbus :502</span><span>S7comm :102</span><span>OPC-UA :4840</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/ics/">OT / ICS Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="iot">
+              <div class="twin-top">
+                <span class="twin-kind iot">OOB BMC // 4 PROFILES</span>
+                <code class="twin-addr">bmc</code>
+              </div>
+              <h3>Bare-Metal BMC (Redfish &amp; IPMI)</h3>
+              <p>
+                Dell iDRAC9, HPE iLO 6, Supermicro AST2600, and Lenovo XClarity Controller exposing DMTF Redfish REST API
+                (power actions, thermal/power, SEL, firmware, accounts), IPMI/RMCP UDP, vendor SSH CLI, and SNMP.
+              </p>
+              <div class="twin-specs">
+                <span>Redfish :443</span><span>IPMI :623/udp</span><span>SSH :22</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/bmc/">BMC Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="iot">
+              <div class="twin-top">
+                <span class="twin-kind iot">PRINTER // 4 PROFILES</span>
+                <code class="twin-addr">printer</code>
+              </div>
+              <h3>Network Printers &amp; MFPs</h3>
+              <p>
+                HP LaserJet Enterprise, Canon imageRUNNER, Ricoh IM, and Xerox AltaLink with HP JetDirect/PJL,
+                RFC 8010 binary IPP job/attribute handling, live Printer-MIB SNMP toner/page counters, and Embedded Web Server.
+              </p>
+              <div class="twin-specs">
+                <span>JetDirect :9100</span><span>IPP :631</span><span>Printer-MIB :161</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/printer/">Printer Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="iot">
+              <div class="twin-top">
+                <span class="twin-kind iot">FACILITY // 6 PROFILES</span>
+                <code class="twin-addr">facility</code>
+              </div>
+              <h3>VoIP / UC &amp; Data-Center UPS / PDU</h3>
+              <p>
+                APC Smart-UPS, Eaton 9PX, and Raritan Smart PDU (PowerNet/UPS-MIB SNMP + outlet power cycling) alongside
+                Asterisk PBX, Cisco CUCM, and Polycom phones speaking RFC 3261 SIP over UDP &amp; TCP.
+              </p>
+              <div class="twin-specs">
+                <span>SIP :5060</span><span>UPS-MIB :161</span><span>SSH / REST</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/facility/">Facility Twin Reference &rarr;</a>
+            </article>
+
+            <!-- Data, Directory, Compute & Web Infrastructure (6) -->
+            <article class="twin-card" data-category="infra">
+              <div class="twin-top">
+                <span class="twin-kind infra">DATA LAYER // 5 PROFILES</span>
+                <code class="twin-addr">database</code>
+              </div>
+              <h3>Databases, Search &amp; Caches</h3>
+              <p>
+                Wire-level PostgreSQL v3 (tested with <code>pgx</code>), MySQL v10, Redis RESP2, Elasticsearch 8 REST,
+                and MSSQL TDS backed by persisted SQL tables, Redis keyspace, and search indices with destructive-op telemetry.
+              </p>
+              <div class="twin-specs">
+                <span>PG :5432</span><span>MySQL :3306</span><span>Redis :6379</span><span>ES :9200</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/database/">Database Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="infra">
+              <div class="twin-top">
+                <span class="twin-kind infra">DIRECTORY // 3 PROFILES</span>
+                <code class="twin-addr">ad_dc</code>
+              </div>
+              <h3>Active Directory DC &amp; LDAP</h3>
+              <p>
+                Windows Server 2022/2019 AD DS and OpenLDAP 2.6 with pure-Go ASN.1/BER LDAPv3 &amp; LDAPS
+                (RootDSE, Bind, Search, Add/Modify/Delete), Kerberos KDC wire responses, ADCS enrollment, and REST admin.
+              </p>
+              <div class="twin-specs">
+                <span>LDAP :389</span><span>LDAPS :636</span><span>Kerberos :88</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/ad-dc/">AD DC Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="infra">
+              <div class="twin-top">
+                <span class="twin-kind infra">NET SERVICES // 4 PROFILES</span>
+                <code class="twin-addr">netservices</code>
+              </div>
+              <h3>Mail, Proxy, RADIUS &amp; DDI</h3>
+              <p>
+                Postfix/Dovecot SMTP &amp; IMAP4 mailboxes, Squid HTTP/CONNECT forward proxy with domain blocklists,
+                RFC 2865 RADIUS Auth/Acct + TACACS+, and Infoblox NIOS WAPI IPAM/DHCP management.
+              </p>
+              <div class="twin-specs">
+                <span>SMTP/IMAP</span><span>Proxy :3128</span><span>RADIUS :1812</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/netservices/">NetServices Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="infra">
+              <div class="twin-top">
+                <span class="twin-kind infra">COMPUTE // 4 PROFILES</span>
+                <code class="twin-addr">compute</code>
+              </div>
+              <h3>Hypervisors, Kubernetes &amp; Docker</h3>
+              <p>
+                VMware vCenter/ESXi vSphere REST, Proxmox VE API, Kubernetes v1.31 API server + Kubelet
+                (namespaces, pods, deployments, secrets, node cordon), and Docker Engine container lifecycle API.
+              </p>
+              <div class="twin-specs">
+                <span>vSphere :443</span><span>K8s :6443</span><span>Proxmox :8006</span><span>Docker :2375</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/compute/">Compute Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="infra">
+              <div class="twin-top">
+                <span class="twin-kind infra">STORAGE // 4 PROFILES</span>
+                <code class="twin-addr">storage</code>
+              </div>
+              <h3>Storage, NAS / S3 &amp; Backup</h3>
+              <p>
+                NetApp ONTAP REST &amp; SSH, Synology DSM + FTP, MinIO S3-compatible bucket/object XML API,
+                and Veeam Backup &amp; Replication with immutable restore-point tamper protection &amp; alerts.
+              </p>
+              <div class="twin-specs">
+                <span>ONTAP :443</span><span>S3 :9000</span><span>Veeam :9419</span><span>FTP :21</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/storage/">Storage Twin Reference &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="infra">
+              <div class="twin-top">
+                <span class="twin-kind infra">WEB / APP // 6 PROFILES</span>
+                <code class="twin-addr">webapp</code>
+              </div>
+              <h3>Web Applications &amp; Middleware</h3>
+              <p>
+                Nginx, Apache/PHP (WordPress), IIS/ASP.NET, Tomcat, Grafana, and Jenkins with declarative custom routes,
+                response banners, Basic/Bearer/cookie auth, and per-host TLS <code>min_version</code> policies.
+              </p>
+              <div class="twin-specs">
+                <span>HTTP :80/:8080</span><span>HTTPS :443</span><span>Custom Routes</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/webapp/">WebApp Twin Reference &rarr;</a>
+            </article>
+
+            <!-- SaaS, Cloud IaaS & SecOps Control Planes (50 Built-In) -->
+            <article class="twin-card twin-card-featured" data-category="saas">
+              <div class="twin-top">
+                <span class="twin-kind saas">CLOUD &amp; SECOPS // 6 TWINS</span>
+                <code class="twin-addr">aws &middot; siem &middot; edr &middot; vault</code>
+              </div>
+              <h3>Cloud IaaS, SIEM, EDR, ITSM &amp; Vault</h3>
+              <p>
+                <strong>AWS</strong> (IAM/STS, EC2, S3, Secrets, IMDS), <strong>SIEM / Splunk</strong> (HEC + SPL Search auto-subscribed to <code>TelemetryBus</code>),
+                <strong>EDR / Falcon</strong> (host containment, IOCs, RTR), <strong>ServiceNow</strong> (ITSM/CMDB), <strong>HashiCorp Vault</strong> (KV v2, PKI, Transit), and <strong>Threat Intel</strong> (VT v3 + AbuseIPDB).
+              </p>
+              <div class="twin-specs">
+                <span>AWS SigV4</span><span>Splunk HEC</span><span>Vault PKI</span><span>VT / CMDB</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/aws/">Browse Cloud &amp; SecOps Twins &rarr;</a>
             </article>
 
             <article class="twin-card" data-category="saas">
               <div class="twin-top">
-                <span class="twin-kind saas">SAAS // HTTPS</span>
-                <code class="twin-addr">jira.simverse</code>
+                <span class="twin-kind saas">WORKSPACES // 12 TWINS</span>
+                <code class="twin-addr">google &middot; m365 &middot; notion</code>
               </div>
-              <h3>Jira Twin</h3>
-              <p>Projects, issues, comments, workflow transitions (<code>To Do</code> &rarr; <code>In Progress</code> &rarr; <code>Done</code>), and JQL query filtering.</p>
+              <h3>Productivity &amp; Workspace Suites</h3>
+              <p>
+                <strong>Google Workspace</strong> (Gmail, Drive, Docs, Sheets, Calendar, Chat, Forms, Admin + OAuth2),
+                <strong>Microsoft 365</strong> (Entra ID, Outlook, OneDrive, SharePoint, Teams, Defender), plus Notion, Airtable, Confluence, Coda, Smartsheet, Miro, Calendly, Zoom, Dropbox &amp; Box.
+              </p>
               <div class="twin-specs">
-                <span>REST v2/v3</span><span>JQL</span><span>Transitions</span>
+                <span>OAuth 2.0</span><span>Graph / OData</span><span>12 Suites</span>
               </div>
-              <a class="twin-link" href="./docs/twins/jira/">Jira Twin Reference &rarr;</a>
+              <a class="twin-link" href="./docs/twins/microsoft365/">Explore Workspace Twins &rarr;</a>
             </article>
 
             <article class="twin-card" data-category="saas">
               <div class="twin-top">
-                <span class="twin-kind saas">SAAS // HTTPS</span>
-                <code class="twin-addr">slack.simverse</code>
+                <span class="twin-kind saas">DEVOPS &amp; IAM // 14 TWINS</span>
+                <code class="twin-addr">github &middot; okta &middot; openai</code>
               </div>
-              <h3>Slack Twin</h3>
-              <p>Channels, <code>chat.postMessage</code> / update / delete, history queries, user session controls, and inspectable event subscriptions.</p>
+              <h3>DevOps, Identity, AI &amp; Project Tracking</h3>
+              <p>
+                <strong>GitHub</strong>, <strong>GitLab</strong>, <strong>Vercel</strong>, <strong>Cloudflare</strong>, <strong>PagerDuty</strong>, <strong>Okta</strong>,
+                <strong>OpenAI</strong> (Chat/Responses/SSE/Embeddings), plus <strong>Jira</strong>, Linear, Asana, Trello, Monday.com, ClickUp &amp; Todoist.
+              </p>
               <div class="twin-specs">
-                <span>Web API</span><span>Channels</span><span>Events</span>
+                <span>REST &amp; GraphQL</span><span>SSE / Webhooks</span><span>14 APIs</span>
               </div>
-              <a class="twin-link" href="./docs/twins/slack/">Slack Twin Reference &rarr;</a>
+              <a class="twin-link" href="./docs/twins/okta/">Explore DevOps &amp; IAM Twins &rarr;</a>
+            </article>
+
+            <article class="twin-card" data-category="saas">
+              <div class="twin-top">
+                <span class="twin-kind saas">BUSINESS // 18 TWINS</span>
+                <code class="twin-addr">salesforce &middot; stripe &middot; slack</code>
+              </div>
+              <h3>CRM, Commerce, Support &amp; Messaging</h3>
+              <p>
+                <strong>Salesforce</strong> (SOQL + Composite), <strong>HubSpot</strong>, <strong>Stripe</strong>, <strong>Shopify</strong>, <strong>Xero</strong>, <strong>Shippo</strong>,
+                <strong>DocuSign</strong>, <strong>Typeform</strong>, <strong>Zendesk</strong>, <strong>Intercom</strong>, <strong>Slack</strong>, <strong>Discord</strong>, <strong>Twilio</strong>, <strong>SendGrid</strong>, Mailchimp, Contentful, BambooHR &amp; Greenhouse.
+              </p>
+              <div class="twin-specs">
+                <span>SOQL / Billing</span><span>SMS / Email</span><span>18 APIs</span>
+              </div>
+              <a class="twin-link" href="./docs/twins/">Browse All 50 SaaS Twins &rarr;</a>
             </article>
 
             <article class="twin-card twin-card-ext" data-category="all-always">
@@ -526,7 +751,7 @@
                 <code class="twin-addr">internal/twins/</code>
               </div>
               <h3>Author Your Own Twin</h3>
-              <p>Implement <code>SaaSTwin</code> or <code>DeviceTwin</code> and inherit dynamic TLS, Split-DNS, multi-hop routing, fault injection, snapshots, and audit logging automatically.</p>
+              <p>Implement <code>SaaSTwin</code> or <code>DeviceTwin</code> (plus optional <code>CustomPortsTwin</code> &amp; <code>TelemetryAware</code>) to inherit TLS, Split-DNS, arbitrary ports, fault injection, snapshots, and telemetry automatically.</p>
               <a class="twin-link" href="./docs/twins/custom-twins/">Twin Authoring Guide &rarr;</a>
             </article>
           </div>
@@ -581,20 +806,71 @@
               </ul>
             </article>
 
-            <!-- Linux Server Fidelity -->
+            <!-- Linux & macOS Fidelity -->
             <article class="fidelity-card reticle-box">
               <div class="fidelity-head">
-                <span class="fidelity-badge lin">LINUX SERVERS</span>
-                <span class="mono fidelity-sub">OpenSSH &middot; systemd &middot; Schema v1</span>
+                <span class="fidelity-badge lin">LINUX &amp; MACOS</span>
+                <span class="mono fidelity-sub">OpenSSH &middot; systemd &middot; launchctl &middot; VNC</span>
               </div>
-              <h3>Coherent Distro, Hardware &amp; Runtime Internals</h3>
+              <h3>Coherent Unix, Hardware &amp; Runtime Internals</h3>
               <p class="fidelity-lead">
-                Declarative <code>schema_version: v1</code> profiles backed by a Draft 2020-12 JSON Schema boot realistic Ubuntu, Debian, and RHEL/Rocky hosts in milliseconds.
+                Declarative Linux <code>schema_version: v1</code> (Ubuntu/Debian/RHEL) and macOS (Sequoia/Sonoma/Ventura/Intel) profiles boot in milliseconds.
               </p>
               <ul class="fidelity-list">
-                <li><strong>Hardware &amp; cloud DMI presets:</strong> Switch seamlessly between <code>bare_metal</code>, <code>vmware</code>, <code>qemu</code>, <code>aws_ec2</code>, and <code>azure</code> with matching SMBIOS/DMI tables, CPU/RAM/swap, hypervisor flags, and UEFI/Secure Boot state.</li>
-                <li><strong>Live OS subsystems:</strong> Multi-NIC <code>ip addr</code>/<code>ip route</code> and <code>/etc/resolv.conf</code>, block disks &amp; mounts (<code>lsblk</code>, <code>df</code>, <code>mount</code>, <code>find -fstype</code>), and <code>systemctl start/stop</code> synced live with <code>ps</code> and <code>ss</code>/<code>netstat</code> sockets.</li>
-                <li><strong>Packages, system config &amp; POSIX shell:</strong> Realistic <code>dpkg</code>/<code>rpm</code> databases, <code>sshd_config</code>, <code>sysctl</code>, SELinux mode, kernel modules, password/<code>authorized_keys</code> auth, and interactive Bash pipes + tab completion.</li>
+                <li><strong>Hardware &amp; cloud DMI presets:</strong> Switch Linux between <code>bare_metal</code>, <code>vmware</code>, <code>qemu</code>, <code>aws_ec2</code>, and <code>azure</code> with matching SMBIOS/DMI, multi-NIC routes, block mounts, and live <code>systemctl</code>/<code>ss</code> state.</li>
+                <li><strong>Authentic macOS userland:</strong> Interactive <code>zsh</code> handling <code>sw_vers</code>, <code>system_profiler</code>, <code>launchctl</code>, <code>dscl</code>, <code>brew</code>, <code>profiles</code> MDM enrollment, SIP/FileVault/Gatekeeper, and VNC/ARD (<code>:5900</code>).</li>
+                <li><strong>Packages &amp; auth fidelity:</strong> Realistic <code>dpkg</code>/<code>rpm</code>/Homebrew inventories, <code>sshd_config</code>, <code>sysctl</code>, SELinux, password + <code>authorized_keys</code> auth, and interactive tab completion.</li>
+              </ul>
+            </article>
+
+            <!-- IoT, OT/ICS, BMC & Peripherals Fidelity -->
+            <article class="fidelity-card reticle-box">
+              <div class="fidelity-head">
+                <span class="fidelity-badge iot">IOT, OT/ICS, BMC &amp; PERIPHERALS</span>
+                <span class="mono fidelity-sub">MQTT &middot; Modbus &middot; Redfish &middot; IPP &middot; SIP</span>
+              </div>
+              <h3>Non-Server Enterprise &amp; Plant Assets</h3>
+              <p class="fidelity-lead">
+                Simverse's <code>CustomPortsTwin</code> engine exposes real binary and text protocols for the edge, facility, and out-of-band assets that dominate real networks.
+              </p>
+              <ul class="fidelity-list">
+                <li><strong>IoT &amp; OT wire protocols:</strong> Binary MQTT 3.1.1 broker (<code>:1883</code>), RTSP camera streams (<code>:554</code>), BACnet/IP Who-Is/I-Am, Modbus TCP coils/registers (<code>:502</code>), Siemens S7comm (<code>:102</code>), OPC-UA (<code>:4840</code>), and EtherNet/IP.</li>
+                <li><strong>Out-of-band BMCs:</strong> DMTF Redfish REST (<code>/redfish/v1</code> power, thermal, SEL, firmware, accounts) paired with IPMI v2/RMCP presence &amp; auth capabilities (<code>:623/udp</code>).</li>
+                <li><strong>Printers, VoIP &amp; Power:</strong> HP JetDirect/PJL (<code>:9100</code>), binary IPP (<code>:631</code>), Printer-MIB &amp; APC PowerNet/UPS-MIB SNMP, and RFC 3261 SIP over UDP/TCP (<code>:5060</code>).</li>
+              </ul>
+            </article>
+
+            <!-- Data, Directory & Compute Fidelity -->
+            <article class="fidelity-card reticle-box">
+              <div class="fidelity-head">
+                <span class="fidelity-badge infra">DATA, DIRECTORY &amp; COMPUTE</span>
+                <span class="mono fidelity-sub">SQL &middot; LDAP/KRB &middot; SMTP &middot; K8s &middot; S3</span>
+              </div>
+              <h3>Stateful Data Tier, AD &amp; Orchestration</h3>
+              <p class="fidelity-lead">
+                Turn database, directory, mail, compute, and storage nodes into live protocol responders instead of bare SSH shells.
+              </p>
+              <ul class="fidelity-list">
+                <li><strong>Databases &amp; Caches:</strong> Real PostgreSQL v3 (works with <code>pgx</code>), MySQL v10, Redis RESP2, Elasticsearch REST, and MSSQL TDS backed by persisted tables, keys, and indices.</li>
+                <li><strong>Directory &amp; Core Infra:</strong> Pure-Go ASN.1/BER LDAPv3/LDAPS (<code>:389</code>/<code>:636</code>), Kerberos KDC (<code>:88</code>), Postfix/Dovecot SMTP+IMAP, Squid forward proxy (<code>:3128</code>), RADIUS/TACACS+, and Infoblox WAPI.</li>
+                <li><strong>Virtualization, Storage &amp; Web:</strong> vSphere, Proxmox, Kubernetes API + Kubelet, Docker Engine, NetApp ONTAP, MinIO S3 XML, Veeam immutable backups, and configurable WebApps.</li>
+              </ul>
+            </article>
+
+            <!-- Cloud, SecOps & Telemetry Fidelity -->
+            <article class="fidelity-card reticle-box">
+              <div class="fidelity-head">
+                <span class="fidelity-badge sec">SAAS, CLOUD &amp; TELEMETRY BUS</span>
+                <span class="mono fidelity-sub">50 APIs &middot; OAuth 2.0 &middot; Live SIEM</span>
+              </div>
+              <h3>Spec-Accurate Auth &amp; Closed-Loop Telemetry</h3>
+              <p class="fidelity-lead">
+                All 50 SaaS, Cloud IaaS, and SecOps twins boot ready with vendor-authentic authentication and wire into one live telemetry bus.
+              </p>
+              <ul class="fidelity-list">
+                <li><strong>Real auth &amp; token exchange:</strong> OAuth 2.0 token endpoints, AWS SigV4 + IMDSv2, Okta <code>SSWS</code>, Vault <code>X-Vault-Token</code>, Splunk HEC, Stripe/Twilio Basic, and vendor-accurate <code>401</code>/<code>403</code> error envelopes.</li>
+                <li><strong>Live cross-twin telemetry:</strong> Significant mutations (PLC coil writes, Redis <code>FLUSHALL</code>, AD lockouts, EDR containment, Veeam tamper attempts) publish to <code>TelemetryBus</code> (<code>/_admin/events</code>) and auto-ingest into the <strong>SIEM</strong> twin.</li>
+                <li><strong>End-to-end SOAR drills:</strong> Enrich IOCs in Threat Intel, search events in Splunk SIEM, isolate hosts in EDR, revoke keys in AWS/Okta/GitHub, issue certs in Vault, and log incidents in ServiceNow &amp; PagerDuty.</li>
               </ul>
             </article>
           </div>
@@ -748,15 +1024,15 @@
 
             <article class="pillar-card reticle-box">
               <div class="pillar-num mono">P03</div>
-              <h3>Control Plane &amp; Live Orchestration</h3>
+              <h3>Control Plane, Custom Ports &amp; Telemetry</h3>
               <p>
-                Drive labs over <code>/_admin</code> on <code>:9090</code>: hot-load/unload twins without restarting tunnels, seed YAML topologies,
-                cut links or toggle latency, inject <code>429</code>/<code>500</code>/packet drops, snapshot/rollback, and assert on audit trails.
+                Drive labs over <code>/_admin</code> on <code>:9090</code>: hot-load/unload twins, bind arbitrary TCP/UDP/HTTP/HTTPS ports via <code>CustomPortsTwin</code>,
+                cut links or toggle latency, inject faults, snapshot/rollback, inspect live <code>/_admin/events</code> telemetry, and assert on audit trails.
               </p>
               <div class="pillar-tags">
                 <span>/_admin/twins</span>
-                <span>/_admin/network</span>
-                <span>/_admin/faults</span>
+                <span>/_admin/events</span>
+                <span>CustomPortsTwin</span>
               </div>
             </article>
 
@@ -852,28 +1128,28 @@
 
             <div class="docs-grid">
               <a class="doc-card" href="./docs/twins/">
-                <h3>All 12 Simulated Twins <span>&rarr;</span></h3>
-                <p>Reference guides for Cisco, Palo Alto, Fortinet, F5 BIG-IP, Juniper, Aruba, Arista, Linux, Windows, GitHub, Jira &amp; Slack.</p>
+                <h3>All 71 Simulated Twins <span>&rarr;</span></h3>
+                <p>Side-by-side catalog of all 50 SaaS &amp; Cloud/SecOps control planes and 21 device &amp; infrastructure classes (149 profiles).</p>
               </a>
-              <a class="doc-card" href="./docs/twins/windows/">
-                <h3>Windows Endpoint Twin (v1) <span>&rarr;</span></h3>
-                <p>SMB2/3, 7 DCE/RPC named pipes, WMI over DCOM, WinRM, OpenSSH, live registry, and PE/JAR synthesis.</p>
+              <a class="doc-card" href="./docs/twins/iot/">
+                <h3>IoT, OT/ICS, BMC &amp; Peripherals <span>&rarr;</span></h3>
+                <p>MQTT, RTSP, BACnet, Modbus TCP, S7comm, OPC-UA, Redfish, IPMI, JetDirect/IPP printers, SIP VoIP &amp; UPS/PDUs.</p>
               </a>
-              <a class="doc-card" href="./docs/twins/linux/">
-                <h3>Linux Server Twin (v1) <span>&rarr;</span></h3>
-                <p>Ubuntu/Debian/RHEL profiles, hardware/cloud DMI presets, multi-NIC networking, storage mounts, and JSON Schema.</p>
+              <a class="doc-card" href="./docs/twins/database/">
+                <h3>Data, AD DC, Compute &amp; Storage <span>&rarr;</span></h3>
+                <p>PostgreSQL, MySQL, Redis, Elasticsearch, LDAP/Kerberos AD DC, SMTP/IMAP, Squid, RADIUS, vCenter, Kubernetes &amp; S3/Veeam.</p>
+              </a>
+              <a class="doc-card" href="./docs/twins/siem/">
+                <h3>Cloud IaaS &amp; SecOps Planes <span>&rarr;</span></h3>
+                <p>AWS (IAM/EC2/S3/IMDS), Splunk SIEM (auto-ingesting TelemetryBus), EDR/Falcon, ServiceNow, Vault PKI &amp; Threat Intel.</p>
+              </a>
+              <a class="doc-card" href="./docs/operate/control-plane/">
+                <h3>Control Plane (/_admin) <span>&rarr;</span></h3>
+                <p>Hot-load twins, query live <code>/_admin/events</code> telemetry, trace paths, cut links, inject faults, snapshot/rollback, and audit.</p>
               </a>
               <a class="doc-card" href="./docs/operate/virtual-networking/">
                 <h3>Multi-Hop Networking &amp; TUN <span>&rarr;</span></h3>
                 <p>Configure routed enterprise topologies, Direct Local TUN, embedded WireGuard, FIFO latency, and automatic failover.</p>
-              </a>
-              <a class="doc-card" href="./docs/operate/control-plane/">
-                <h3>Control Plane (/_admin) <span>&rarr;</span></h3>
-                <p>Hot-load twins, trace paths, cut links, inject faults, snapshot/rollback, and assert on audit trails.</p>
-              </a>
-              <a class="doc-card" href="./docs/field-guide/">
-                <h3>Simverse Field Guide <span>&rarr;</span></h3>
-                <p>Conceptual deep dives on Split-DNS, dynamic TLS CAs, WireGuard netstack routing, SSH/SNMP, and chaos testing.</p>
               </a>
             </div>
           </div>
@@ -888,7 +1164,7 @@
             <a class="brand" href="#top" style="font-size:0.95rem;">
               <span class="brand-word">SIMVERSE</span>
             </a>
-            <a class="brand-tag" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.3" target="_blank" rel="noopener noreferrer" data-release-tag>v0.1.0-alpha.3</a>
+            <a class="brand-tag" data-release-link href="https://github.com/dustinnoe/simverse/releases/tag/v0.1.0-alpha.4" target="_blank" rel="noopener noreferrer" data-release-tag>v0.1.0-alpha.4</a>
           </div>
           <p class="footer-note">
             Deterministic enterprise network, endpoint &amp; SaaS simulation engine &mdash; built for zero-blast-radius testing of production tools and automation.

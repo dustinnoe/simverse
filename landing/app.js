@@ -822,7 +822,7 @@ devices:
   const LEFT_SNIPPETS = {
     topology: YAML_TOPOLOGY,
     scenario: YAML_SCENARIO,
-    interfaces: `// SaaSTwin handles HTTP/HTTPS traffic routed by Host/SNI.
+    interfaces: `// SaaSTwin handles HTTP/HTTPS traffic routed by Host/SNI (50 built-in).
 type SaaSTwin interface {
     Name() string
     Hostnames() []string
@@ -831,7 +831,7 @@ type SaaSTwin interface {
     Reset(ctx context.Context) error
 }
 
-// DeviceTwin handles L4/L7 traffic bound to a dedicated IP in 10.10.0.0/16.
+// DeviceTwin handles L4/L7 traffic on a dedicated IP in 10.10.0.0/16 (21 classes).
 type DeviceTwin interface {
     ID() string
     Vendor() string
@@ -840,6 +840,17 @@ type DeviceTwin interface {
     HandleSSH(ctx context.Context, conn net.Conn) error
     HandleSNMP(ctx context.Context, pdu []byte) ([]byte, error)
     HandleHTTP(w http.ResponseWriter, r *http.Request)
+}
+
+// CustomPortsTwin binds arbitrary TCP, UDP, HTTP, or HTTPS ports
+// (PostgreSQL, Redis, LDAP, MQTT, Modbus, IPMI, IPP, SIP, K8s, etc.).
+type CustomPortsTwin interface {
+    CustomPorts() []CustomPort
+}
+
+// TelemetryAware connects any twin to the live cross-twin TelemetryBus.
+type TelemetryAware interface {
+    SetTelemetryBus(bus *TelemetryBus)
 }`,
     compose: `services:
   simverse:
@@ -862,10 +873,11 @@ type DeviceTwin interface {
   const RIGHT_SNIPPETS = {
     admin: `# Control Plane API (:9090 or https://admin.simverse)
 GET    /_admin/health                # Version, TUN/WG status, twin counts
-GET    /_admin/twins                 # Hostnames, IPs & fallback ports
-POST   /_admin/twins/devices         # Hot-load a device twin at runtime
+GET    /_admin/twins                 # All 71 twins, IPs, active & fallback ports
+POST   /_admin/twins/devices         # Hot-load any of 21 device classes
 DELETE /_admin/twins/devices/{id}    # Cleanly unload IP, routes & state
 POST   /_admin/seed                  # Load YAML/JSON scenario & topology
+GET    /_admin/events?category=ics   # Query live cross-twin TelemetryBus
 GET    /_admin/network               # Inspect subnets, links & device FIBs
 GET    /_admin/network/trace?dst=IP  # Deterministic hop-by-hop path trace
 PATCH  /_admin/network/links/{id}    # Cut/restore link & recompute FIBs
@@ -883,17 +895,18 @@ PublicKey = <simversed-server-pubkey>
 Endpoint = 127.0.0.1:51820
 AllowedIPs = 10.10.0.0/16
 PersistentKeepalive = 25`,
-    verify: `# 1. Traverse the 5-subnet routed enterprise topology
-traceroute 10.10.40.20
+    verify: `# 1. Seed the full 21-class enterprise range (IoT, ICS, DB, AD, K8s, Cloud, SIEM)
+curl -s -X POST http://127.0.0.1:9090/_admin/seed \\
+  --data-binary @examples/scenarios/full-enterprise-range.yaml
 
-# 2. Cut primary WAN link and verify automatic failover
-curl -s -X PATCH http://127.0.0.1:9090/_admin/network/links/core-to-wan \\
-  -d '{"state":"down"}'
-traceroute 10.10.50.20
+# 2. Query PostgreSQL / Redis / LDAP / Modbus / Redfish directly on virtual IPs
+psql "postgres://postgres:simverse@10.10.6.10:5432/simverse" -c "SELECT version();"
+ldapsearch -x -H ldap://10.10.7.10 -b "DC=corp,DC=simverse" "(objectClass=user)"
 
-# 3. Inspect a Windows twin over SMB / WMI or a Cisco switch over SSH + SNMP
-ssh admin@10.10.0.2 "conf t; interface GigabitEthernet1/0/2; shutdown"
-snmpget -v2c -c public 10.10.0.2 .1.3.6.1.2.1.2.2.1.7.2`
+# 3. Inspect cross-twin telemetry streamed automatically into the SIEM twin
+curl -s "http://127.0.0.1:9090/_admin/events?limit=10"
+curl -s -H "Authorization: Bearer simverse-siem-token" \\
+  "https://siem.simverse/api/v1/events?limit=10"`
   };
 
   const QS_SNIPPETS = {

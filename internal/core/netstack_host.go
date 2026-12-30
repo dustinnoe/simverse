@@ -233,8 +233,9 @@ func (h *netstackHost) Shutdown() {
 
 func (h *netstackHost) reconcileLocked(ctx context.Context) {
 	type desiredItem struct {
-		dev   DeviceTwin
-		proto string
+		dev        DeviceTwin
+		proto      string
+		customPort *CustomPort
 	}
 
 	desiredIPs := map[netip.Addr]bool{h.serverIP: true}
@@ -255,6 +256,11 @@ func (h *netstackHost) reconcileLocked(ctx context.Context) {
 				}
 				key := listenerKey(dev.ID(), ip, proto)
 				desiredListeners[key] = desiredItem{dev: dev, proto: proto}
+			}
+			for _, cp := range DeviceCustomPorts(dev) {
+				cpCopy := cp
+				key := customListenerKey(dev.ID(), ip, cpCopy)
+				desiredListeners[key] = desiredItem{dev: dev, proto: cpCopy.Name, customPort: &cpCopy}
 			}
 		}
 	}
@@ -357,7 +363,12 @@ func (h *netstackHost) reconcileLocked(ctx context.Context) {
 			grp = newDeviceConnGroup(ctx)
 			h.devGroups[gKey] = grp
 		}
-		closer := h.bindProtocol(grp, h.tnet, item.dev, item.proto)
+		var closer func()
+		if item.customPort != nil {
+			closer = h.bindCustomPort(grp, h.tnet, item.dev, *item.customPort)
+		} else {
+			closer = h.bindProtocol(grp, h.tnet, item.dev, item.proto)
+		}
 		if closer != nil {
 			h.activeListeners[key] = closer
 		}
@@ -589,6 +600,122 @@ func (h *netstackHost) bindProtocol(grp *deviceConnGroup, tnet *WGNet, dev Devic
 			}
 		}(dev)
 		return func() { _ = snmpConn.Close() }
+
+	default:
+		return nil
+	}
+}
+
+func (h *netstackHost) bindCustomPort(grp *deviceConnGroup, tnet *WGNet, dev DeviceTwin, cp CustomPort) func() {
+	ip := dev.IP().Unmap()
+	if !ip.IsValid() || cp.Port == 0 {
+		return nil
+	}
+	devCtx := grp.Context()
+
+	switch cp.Network {
+	case "tcp":
+		tcpDev, ok := dev.(CustomTCPTwin)
+		if !ok {
+			return nil
+		}
+		ln, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, cp.Port))
+		if err != nil {
+			h.logger.Warn(h.tag+" netstack listen custom tcp failed", "device", dev.ID(), "ip", ip.String(), "proto", cp.Name, "port", cp.Port, "err", err)
+			return nil
+		}
+		go func(d DeviceTwin, td CustomTCPTwin, port CustomPort) {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				tc, ok := grp.Track(c)
+				if !ok {
+					continue
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					if h.netRouter != nil {
+						h.netRouter.DispatchCustomTCP(devCtx, d, td, port, conn)
+					} else {
+						_ = td.HandleCustomTCP(devCtx, port.Port, conn)
+					}
+				}(tc)
+			}
+		}(dev, tcpDev, cp)
+		return func() { _ = ln.Close() }
+
+	case "udp":
+		udpDev, ok := dev.(CustomUDPTwin)
+		if !ok {
+			return nil
+		}
+		pc, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(ip, cp.Port))
+		if err != nil {
+			h.logger.Warn(h.tag+" netstack listen custom udp failed", "device", dev.ID(), "ip", ip.String(), "proto", cp.Name, "port", cp.Port, "err", err)
+			return nil
+		}
+		go func(d DeviceTwin, ud CustomUDPTwin, port CustomPort) {
+			buf := make([]byte, 65535)
+			for {
+				n, raddr, err := pc.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				pkt := make([]byte, n)
+				copy(pkt, buf[:n])
+				go func(payload []byte, remote net.Addr) {
+					var resp []byte
+					var dErr error
+					if h.netRouter != nil {
+						resp, dErr = h.netRouter.DispatchCustomUDP(devCtx, d, ud, port, remote, payload)
+					} else {
+						resp, dErr = ud.HandleCustomUDP(devCtx, port.Port, remote, payload)
+					}
+					if dErr != nil || len(resp) == 0 {
+						return
+					}
+					_, _ = pc.WriteTo(resp, remote)
+				}(pkt, raddr)
+			}
+		}(dev, udpDev, cp)
+		return func() { _ = pc.Close() }
+
+	case "http", "https":
+		ln, err := tnet.ListenTCPAddrPort(netip.AddrPortFrom(ip, cp.Port))
+		if err != nil {
+			h.logger.Warn(h.tag+" netstack listen custom http failed", "device", dev.ID(), "ip", ip.String(), "proto", cp.Name, "port", cp.Port, "err", err)
+			return nil
+		}
+		devCopy := dev
+		portCopy := cp
+		srv := &http.Server{
+			Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if h.netRouter != nil {
+					h.netRouter.DispatchCustomHTTP(devCopy, portCopy, rw, r)
+				} else if hTwin, ok := devCopy.(CustomHTTPTwin); ok {
+					hTwin.HandleCustomHTTP(portCopy.Port, rw, r)
+				} else {
+					devCopy.HandleHTTP(rw, r)
+				}
+			}),
+			BaseContext:       func(net.Listener) context.Context { return devCtx },
+			ReadHeaderTimeout: 15 * time.Second,
+		}
+		go func() {
+			if portCopy.Network == "https" {
+				if tlsCfg := DeviceTLSConfig(devCopy, h.ca); tlsCfg != nil {
+					_ = srv.Serve(tls.NewListener(ln, tlsCfg))
+					return
+				}
+			}
+			_ = srv.Serve(ln)
+		}()
+		return func() {
+			_ = srv.Close()
+			_ = ln.Close()
+		}
 
 	default:
 		return nil
