@@ -12,18 +12,28 @@ import (
 
 	"github.com/dustinnoe/simverse/internal/core"
 	"github.com/dustinnoe/simverse/internal/store"
+	"github.com/dustinnoe/simverse/internal/twins/devices/ad_dc"
 	"github.com/dustinnoe/simverse/internal/twins/devices/arista"
 	"github.com/dustinnoe/simverse/internal/twins/devices/aruba"
+	"github.com/dustinnoe/simverse/internal/twins/devices/bmc"
 	"github.com/dustinnoe/simverse/internal/twins/devices/cisco_ios"
+	"github.com/dustinnoe/simverse/internal/twins/devices/compute"
+	"github.com/dustinnoe/simverse/internal/twins/devices/database"
 	"github.com/dustinnoe/simverse/internal/twins/devices/f5_bigip"
+	"github.com/dustinnoe/simverse/internal/twins/devices/facility"
 	"github.com/dustinnoe/simverse/internal/twins/devices/fortinet"
+	"github.com/dustinnoe/simverse/internal/twins/devices/ics"
+	"github.com/dustinnoe/simverse/internal/twins/devices/iot"
 	"github.com/dustinnoe/simverse/internal/twins/devices/juniper"
 	"github.com/dustinnoe/simverse/internal/twins/devices/linux"
+	"github.com/dustinnoe/simverse/internal/twins/devices/macos"
+	"github.com/dustinnoe/simverse/internal/twins/devices/netservices"
 	"github.com/dustinnoe/simverse/internal/twins/devices/paloalto"
+	"github.com/dustinnoe/simverse/internal/twins/devices/printer"
+	"github.com/dustinnoe/simverse/internal/twins/devices/storage"
+	"github.com/dustinnoe/simverse/internal/twins/devices/webapp"
 	"github.com/dustinnoe/simverse/internal/twins/devices/windows"
-	"github.com/dustinnoe/simverse/internal/twins/saas/github"
-	"github.com/dustinnoe/simverse/internal/twins/saas/jira"
-	"github.com/dustinnoe/simverse/internal/twins/saas/slack"
+	"github.com/dustinnoe/simverse/internal/twins/saas"
 	"gopkg.in/yaml.v3"
 )
 
@@ -182,7 +192,19 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 
 	seededSaaS := make([]string, 0, len(sc.SaaS))
 	for twinName, data := range sc.SaaS {
-		twin, ok := l.registry.LookupSaaSByName(twinName)
+		lookupName := twinName
+		if canon := saas.CanonicalName(twinName); canon != "" {
+			lookupName = canon
+		}
+		twin, ok := l.registry.LookupSaaSByName(lookupName)
+		if !ok {
+			if created, err := l.instantiateSaaS(lookupName); err == nil {
+				if regErr := l.registry.RegisterSaaS(created); regErr == nil {
+					twin = created
+					ok = true
+				}
+			}
+		}
 		if !ok {
 			return nil, fmt.Errorf("unknown saas twin in scenario: %q", twinName)
 		}
@@ -193,7 +215,7 @@ func (l *Loader) SeedBytes(ctx context.Context, raw []byte) (map[string]any, err
 		if err := twin.Seed(ctx, norm); err != nil {
 			return nil, fmt.Errorf("seed saas twin %q: %w", twinName, err)
 		}
-		seededSaaS = append(seededSaaS, twinName)
+		seededSaaS = append(seededSaaS, twin.Name())
 	}
 
 	// Determine if the routed topology explicitly assigns the tunnel gateway IP to its ingress edge device.
@@ -448,6 +470,9 @@ func (l *Loader) LoadSaaS(ctx context.Context, spec SaaSSpec, replace bool) (cor
 	if name == "" {
 		return core.SaaSSummary{}, fmt.Errorf("saas spec requires name")
 	}
+	if canon := saas.CanonicalName(name); canon != "" {
+		name = canon
+	}
 
 	if _, exists := l.registry.LookupSaaSByName(name); exists {
 		if !replace {
@@ -494,6 +519,9 @@ func (l *Loader) LoadSaaS(ctx context.Context, spec SaaSSpec, replace bool) (cor
 func (l *Loader) UnloadSaaS(ctx context.Context, name string, purgeAudit bool) (core.UnloadSaaSResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if canon := saas.CanonicalName(name); canon != "" {
+		name = canon
+	}
 	return l.unloadSaaSLocked(ctx, name, purgeAudit)
 }
 
@@ -689,22 +717,37 @@ func (l *Loader) instantiateDevice(id, vendor string, ip netip.Addr, host string
 		return windows.New(id, ip, host, l.store), nil
 	case "linux":
 		return linux.New(id, ip, host, l.store), nil
+	case "macos":
+		return macos.New(id, ip, host, l.store), nil
+	case "iot":
+		return iot.New(id, ip, host, l.store), nil
+	case "ics":
+		return ics.New(id, ip, host, l.store), nil
+	case "bmc":
+		return bmc.New(id, ip, host, l.store), nil
+	case "printer":
+		return printer.New(id, ip, host, l.store), nil
+	case "facility":
+		return facility.New(id, ip, host, l.store), nil
+	case "database":
+		return database.New(id, ip, host, l.store), nil
+	case "ad_dc":
+		return ad_dc.New(id, ip, host, l.store), nil
+	case "netservices":
+		return netservices.New(id, ip, host, l.store), nil
+	case "compute":
+		return compute.New(id, ip, host, l.store), nil
+	case "storage":
+		return storage.New(id, ip, host, l.store), nil
+	case "webapp":
+		return webapp.New(id, ip, host, l.store), nil
 	default:
 		return nil, fmt.Errorf("unsupported device vendor %q for device %q", vendor, id)
 	}
 }
 
 func (l *Loader) instantiateSaaS(name string) (core.SaaSTwin, error) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "github":
-		return github.New(l.registry.TLD(), l.store), nil
-	case "jira":
-		return jira.New(l.registry.TLD(), l.store), nil
-	case "slack":
-		return slack.New(l.registry.TLD(), l.store), nil
-	default:
-		return nil, fmt.Errorf("unsupported saas twin %q (supported: github, jira, slack)", name)
-	}
+	return saas.NewByName(name, l.registry.TLD(), l.store)
 }
 
 func canonicalVendor(v string) string {
@@ -731,6 +774,30 @@ func canonicalVendor(v string) string {
 		return "windows"
 	case "linux", "ubuntu", "debian", "rhel", "centos", "rocky", "alpine":
 		return "linux"
+	case "macos", "mac", "osx", "darwin", "apple", "macbook":
+		return "macos"
+	case "iot", "iot_camera", "axis", "hikvision", "mqtt", "bacnet", "bms", "smart_building", "badge":
+		return "iot"
+	case "ics", "ot", "plc", "scada", "hmi", "modbus", "siemens", "s7", "rockwell", "allen_bradley", "modicon":
+		return "ics"
+	case "bmc", "idrac", "dell_idrac", "ilo", "hpe_ilo", "ipmi", "redfish", "supermicro", "xcc", "oob":
+		return "bmc"
+	case "printer", "mfp", "jetdirect", "ipp", "hp_printer", "canon", "ricoh", "xerox":
+		return "printer"
+	case "facility", "ups", "pdu", "apc", "eaton", "raritan", "voip", "sip", "pbx", "asterisk", "cucm", "poly", "yealink":
+		return "facility"
+	case "database", "db", "postgres", "postgresql", "mysql", "mariadb", "redis", "elasticsearch", "opensearch", "mssql", "sqlserver":
+		return "database"
+	case "ad_dc", "ad", "active_directory", "dc", "domain_controller", "ldap", "openldap", "kerberos":
+		return "ad_dc"
+	case "netservices", "mail", "smtp", "imap", "postfix", "proxy", "squid", "radius", "freeradius", "tacacs", "aaa", "ipam", "ddi", "infoblox":
+		return "netservices"
+	case "compute", "hypervisor", "vmware", "vcenter", "esxi", "proxmox", "kubernetes", "k8s", "docker":
+		return "compute"
+	case "storage", "nas", "san", "netapp", "ontap", "synology", "minio", "s3", "backup", "veeam":
+		return "storage"
+	case "webapp", "web", "nginx", "apache", "iis", "tomcat", "grafana", "jenkins", "http_app":
+		return "webapp"
 	default:
 		return ""
 	}

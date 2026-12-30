@@ -10,25 +10,26 @@ Simverse consolidates DNS, dynamic TLS, HTTP/HTTPS SaaS emulation, L4 network de
 flowchart LR
     Client["Automation / CLI / Browser"] -->|"*.simverse :53"| DNS["Embedded Split-DNS (miekg/dns)"]
     Client -->|"HTTPS :443 (SNI)"| Router["Host / SNI Router + Dynamic CA"]
-    Client -->|"10.10.0.0/16 :51820/udp"| WG["Embedded wireguard-go + gVisor Netstack"]
+    Client -->|"10.10.0.0/16 TUN / WG"| WG["Local TUN / wireguard-go + gVisor Netstack"]
     Client -->|"HTTP :9090"| Admin["Control Plane (/_admin)"]
 
     Router --> Faults["Fault Engine & Audit Middleware"]
-    WG --> NetRouter["Virtual Device Dispatcher"]
+    WG --> NetRouter["Virtual Device & CustomPorts Dispatcher"]
     NetRouter --> Faults
 
-    Faults --> GH["GitHub Twin (github.simverse)"]
-    Faults --> Jira["Jira Twin (jira.simverse)"]
-    Faults --> Slack["Slack Twin (slack.simverse)"]
-    Faults --> PA["Palo Alto fw01 (10.10.0.1)"]
-    Faults --> IOS["Cisco IOS sw01 (10.10.0.2)"]
+    Faults --> SaaS["50 SaaS & Cloud/SecOps Twins (*.simverse)"]
+    Faults --> NetDev["7 Network Vendors · 86 Profiles"]
+    Faults --> Endpoints["Windows / Linux / macOS Endpoints"]
+    Faults --> Infra["IoT, ICS, BMC, DB, AD DC, K8s, Storage, WebApp"]
 
-    GH --> Store[("Unified Store: SQLite WAL / PostgreSQL")]
-    Jira --> Store
-    Slack --> Store
-    PA --> Store
-    IOS --> Store
+    SaaS --> Store[("Unified Store: SQLite WAL / PostgreSQL")]
+    NetDev --> Store
+    Endpoints --> Store
+    Infra --> Store
     Admin --> Store
+
+    Infra -->|"TelemetryEvent"| Bus["TelemetryBus (/_admin/events)"]
+    Bus -->|"Live Ingest"| SaaS
 ```
 
 ## Core Components
@@ -49,10 +50,13 @@ All SaaS twins share a single HTTP (`:8080`) and HTTPS (`:8443`) listener. Every
 1. **Fault Injection** (`internal/core/fault.go`): latency, jitter, HTTP status override (`429`/`500`), or connection drop.
 2. **Audit Recording** (`internal/store/audit.go`): captures protocol, twin, method, host, path, redacted auth headers, body snapshot, status code, duration, and any applied fault.
 
-### 4. Two-Tier Virtual Device Networking (`netrouter.go` & `wireguard.go`)
-See [Virtual Networking & WireGuard](../operate/virtual-networking.md) for a deep dive into Tier 1 (`ip route add local` + `LocalAddr()`) and Tier 2 (`wireguard-go` + gVisor userspace netstack).
+### 4. Virtual Device Networking & Dynamic Custom Ports (`netrouter.go`, `netstack_host.go`)
+See [Virtual Networking & WireGuard](../operate/virtual-networking.md) for a deep dive into Tier 1 (`ip route add local` + `LocalAddr()`), Direct Local TUN (`-enable-tun`), and Tier 2 (`wireguard-go` + gVisor userspace netstack). Beyond built-in SSH, SNMP, HTTPS, SMB, WinRM, and DCOM listeners, any `DeviceTwin` can implement `core.CustomPortsTwin` (`CustomTCPTwin`, `CustomUDPTwin`, `CustomHTTPTwin`) to bind arbitrary ports such as PostgreSQL (`:5432`), Redis (`:6379`), LDAP (`:389`), MQTT (`:1883`), Modbus (`:502`), IPMI (`:623/udp`), IPP (`:631`), SIP (`:5060`), or Kubernetes (`:6443`) with full fault injection and audit support.
 
-### 5. Unified Persistence (`internal/store/`)
+### 5. Cross-Twin Telemetry Bus (`internal/core/telemetry.go`)
+Twins implementing `core.TelemetryAware` publish operational and security events to a shared in-process `TelemetryBus` (queryable via `GET /_admin/events`). Live subscribers such as the built-in [SIEM twin](../twins/siem.md) automatically ingest events emitted across device and cloud twins.
+
+### 6. Unified Persistence (`internal/store/`)
 All SaaS and Device twins store state through `store.RecordRepository` using UUIDv7 primary keys, RFC3339 UTC timestamps, and cross-dialect SQL rebinding (`?` -> `$1`). That guarantees:
 
 - Identical behavior on embedded SQLite locally and PostgreSQL in scaled environments.

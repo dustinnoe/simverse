@@ -17,10 +17,10 @@ The Control Plane is exposed on `:9090` (and over HTTPS at `https://admin.simver
 | `PUT` | `/_admin/twins/devices/{id}` | Idempotently loads or replaces a device twin by ID |
 | `DELETE` | `/_admin/twins/devices/{id}` | Cleanly unloads a device twin, tearing down all listeners, active connections, routes/WireGuard IP, DNS entry, TLS cert cache, fault rules, and persisted state (`?purge_audit=true` also wipes its audit logs) |
 | `GET` | `/_admin/twins/saas` | Lists all registered SaaS twins |
-| `POST` | `/_admin/twins/saas` | Dynamically loads a built-in SaaS twin (`github`, `jira`, `slack`; `?replace=true` optional) |
+| `POST` | `/_admin/twins/saas` | Dynamically loads any of the 50 built-in SaaS or Cloud/SecOps twins (e.g., `github`, `okta`, `aws`, `siem`, `servicenow`; `?replace=true` optional) |
 | `GET` | `/_admin/twins/saas/{name}` | Inspects a single registered SaaS twin |
 | `DELETE` | `/_admin/twins/saas/{name}` | Cleanly unloads a SaaS twin, removing its DNS/HTTP routes, TLS cert cache, fault rules, and persisted state (`?purge_audit=true` optional) |
-| `POST` | `/_admin/reset` | Resets all SaaS and Device twins back to baseline, clears active faults, and restores baseline topology link/latency overrides (`?clear_audit=true` also wipes audit logs) |
+| `POST` | `/_admin/reset` | Resets all SaaS and Device twins back to baseline, clears active faults, and restores baseline topology link/latency overrides (`?clear_audit=true` and `?clear_events=true` optional) |
 | `POST` | `/_admin/seed` | Applies a YAML or JSON scenario payload from the request body (supports `network`, `prune_devices`, and `remove_devices`) |
 | `GET` | `/_admin/network` | Returns the active multi-hop virtual network topology, subnets, transit links, nodes, and per-router FIBs |
 | `DELETE` | `/_admin/network` | Clears the active routed topology and returns to flat networking mode |
@@ -36,6 +36,9 @@ The Control Plane is exposed on `:9090` (and over HTTPS at `https://admin.simver
 | `POST` | `/_admin/rollback` | Restores all twin tables atomically from a named snapshot and reconciles device listeners |
 | `GET` | `/_admin/audit` | Queries recorded requests (`?twin=`, `?method=`, `?protocol=`, `?path=`, `?limit=`) |
 | `DELETE` | `/_admin/audit` | Clears recorded audit entries |
+| `GET` | `/_admin/events` | Queries live cross-twin `TelemetryBus` events (`?source=`, `?category=`, `?severity=`, `?limit=`) |
+| `POST` | `/_admin/events` | Publishes a synthetic `TelemetryEvent` onto the bus (delivered to live subscribers such as the SIEM twin) |
+| `DELETE` | `/_admin/events` | Clears buffered telemetry events |
 | `GET` | `/_admin/ca.pem` | Downloads the auto-generated Root CA certificate in PEM format |
 | `GET` | `/_admin/wg-client.conf` | Downloads the WireGuard client profile for `10.10.0.0/16` |
 
@@ -60,7 +63,7 @@ Device IPs must belong to `SIMVERSE_DEVICE_CIDR` and cannot collide with another
 
 ## Asserting Against `/_admin/audit`
 
-Every HTTP, HTTPS, SSH, and SNMP interaction with any twin is persisted in `audit_logs` with redacted `Authorization` headers, timing (`duration_ms`), status code, and any fault rule applied.
+Every HTTP, HTTPS, SSH, SNMP, SMB, WinRM, DCOM, and custom TCP/UDP/HTTP protocol interaction with any twin is persisted in `audit_logs` with redacted `Authorization` headers, timing (`duration_ms`), status code, and any fault rule applied.
 
 ```bash
 # Verify your SOAR playbook called GitHub token revocation and succeeded
@@ -84,4 +87,20 @@ curl -s "http://127.0.0.1:9090/_admin/audit?twin=github&method=POST&path=revoke"
     }
   ]
 }
+```
+
+## Live Cross-Twin Telemetry (`/_admin/events`)
+
+In addition to request-level `/_admin/audit` logs, Simverse maintains a shared in-process `TelemetryBus` (`internal/core/telemetry.go`). Twins implementing `core.TelemetryAware` publish structured `TelemetryEvent` records on significant operational or security mutations—such as Modbus coil writes, MQTT publishes, Redis `FLUSHALL`, Active Directory account lockouts, Veeam immutable restore-point tamper attempts, Vault secret revocations, or EDR host containment.
+
+Events published to the bus are simultaneously buffered for `/_admin/events` queries and fanned out to live subscribers such as the built-in [SIEM twin](../twins/siem.md), which automatically indexes every event for SPL search.
+
+```bash
+# Query recent ICS or database telemetry events
+curl -s "http://127.0.0.1:9090/_admin/events?category=database&limit=10"
+
+# Inject a synthetic telemetry event into the bus (and live SIEM subscribers)
+curl -s -X POST http://127.0.0.1:9090/_admin/events \
+  -H "Content-Type: application/json" \
+  -d '{"source":"plc01","category":"ics","severity":"warn","protocol":"modbus","message":"coil 1 forced ON"}'
 ```

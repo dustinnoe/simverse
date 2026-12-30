@@ -20,9 +20,7 @@ import (
 	"github.com/dustinnoe/simverse/internal/store"
 	"github.com/dustinnoe/simverse/internal/twins/devices/cisco_ios"
 	"github.com/dustinnoe/simverse/internal/twins/devices/paloalto"
-	"github.com/dustinnoe/simverse/internal/twins/saas/github"
-	"github.com/dustinnoe/simverse/internal/twins/saas/jira"
-	"github.com/dustinnoe/simverse/internal/twins/saas/slack"
+	"github.com/dustinnoe/simverse/internal/twins/saas"
 	"github.com/dustinnoe/simverse/internal/version"
 )
 
@@ -67,17 +65,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 3. Twin Registry, Fault Injection Engine & Virtual Network Topology Engine
+	// 3. Twin Registry, Fault Injection Engine, Telemetry Bus & Virtual Network Topology Engine
 	registry := core.NewRegistry(cfg.TLD)
 	faults := core.NewFaultEngine()
 	topology := core.NewTopologyEngine()
+	telemetry := core.NewTelemetryBus(2000)
+	registry.SetTelemetryBus(telemetry)
 
-	// Register v0.1 SaaS Twins
-	for _, twin := range []core.SaaSTwin{
-		github.New(cfg.TLD, st),
-		jira.New(cfg.TLD, st),
-		slack.New(cfg.TLD, st),
-	} {
+	// Register all built-in SaaS Twins at default boot
+	for _, twin := range saas.DefaultTwins(cfg.TLD, st) {
 		if err := registry.RegisterSaaS(twin); err != nil {
 			logger.Error("failed to register SaaS twin", "twin", twin.Name(), "err", err)
 			os.Exit(1)
@@ -201,6 +197,7 @@ func main() {
 	// 8. Control Plane (/_admin) + Host/SNI HTTP/HTTPS Router
 	adminHandler := core.NewAdminHandler(registry, st, faults, ca, loader, wgSrv)
 	adminHandler.SetTopology(topology)
+	adminHandler.SetTelemetryBus(telemetry)
 	if tunSrv != nil {
 		adminHandler.SetTUNProvider(tunSrv)
 	}

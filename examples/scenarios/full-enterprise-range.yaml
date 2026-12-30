@@ -1,0 +1,155 @@
+name: full-enterprise-range
+description: Full-spectrum enterprise simulation spanning IoT, OT/ICS, macOS, BMC, printers, VoIP/UPS, databases, Active Directory DC, mail/proxy/RADIUS, hypervisor/Kubernetes, storage/backup, web apps, and Cloud IaaS + SecOps control planes.
+reset_first: true
+
+saas:
+  aws: {}
+  siem: {}
+  edr: {}
+  servicenow: {}
+  vault: {}
+  threatintel: {}
+
+devices:
+  - id: fw01
+    vendor: paloalto
+    ip: 10.10.0.1
+    hostname: fw01.net.simverse
+
+  - id: sw01
+    vendor: cisco_ios
+    ip: 10.10.0.2
+    hostname: sw01.net.simverse
+
+  - id: cam01
+    vendor: iot
+    ip: 10.10.1.10
+    hostname: cam01.iot.simverse
+    config:
+      profile: axis_camera
+
+  - id: bms01
+    vendor: iot
+    ip: 10.10.1.11
+    hostname: bms01.iot.simverse
+    config:
+      profile: mqtt_gateway
+
+  - id: plc01
+    vendor: ics
+    ip: 10.10.2.10
+    hostname: plc01.ot.simverse
+    config:
+      profile: siemens_s7_1500
+
+  - id: mac01
+    vendor: macos
+    ip: 10.10.3.10
+    hostname: mac01.corp.simverse
+    config:
+      profile: macos_sequoia
+
+  - id: idrac01
+    vendor: bmc
+    ip: 10.10.4.10
+    hostname: idrac01.oob.simverse
+    config:
+      profile: dell_idrac9
+
+  - id: prn01
+    vendor: printer
+    ip: 10.10.5.10
+    hostname: prn01.office.simverse
+    config:
+      profile: hp_laserjet
+
+  - id: ups01
+    vendor: facility
+    ip: 10.10.5.20
+    hostname: ups01.dc.simverse
+    config:
+      profile: apc_ups
+
+  - id: pbx01
+    vendor: facility
+    ip: 10.10.5.21
+    hostname: pbx01.voice.simverse
+    config:
+      profile: asterisk_pbx
+
+  - id: pg01
+    vendor: database
+    ip: 10.10.6.10
+    hostname: pg01.data.simverse
+    config:
+      profile: postgres
+
+  - id: redis01
+    vendor: database
+    ip: 10.10.6.11
+    hostname: redis01.data.simverse
+    config:
+      profile: redis
+
+  - id: dc01
+    vendor: ad_dc
+    ip: 10.10.7.10
+    hostname: dc01.corp.simverse
+    config:
+      profile: windows_ad_2022
+
+  - id: mail01
+    vendor: netservices
+    ip: 10.10.7.20
+    hostname: mail01.corp.simverse
+    config:
+      profile: mail_server
+
+  - id: proxy01
+    vendor: netservices
+    ip: 10.10.7.21
+    hostname: proxy01.corp.simverse
+    config:
+      profile: web_proxy
+
+  - id: radius01
+    vendor: netservices
+    ip: 10.10.7.22
+    hostname: radius01.corp.simverse
+    config:
+      profile: radius_aaa
+
+  - id: k8s01
+    vendor: compute
+    ip: 10.10.8.10
+    hostname: k8s01.prod.simverse
+    config:
+      profile: kubernetes
+
+  - id: vcenter01
+    vendor: compute
+    ip: 10.10.8.11
+    hostname: vcenter01.dc.simverse
+    config:
+      profile: vmware_vcenter
+
+  - id: s3gw01
+    vendor: storage
+    ip: 10.10.9.10
+    hostname: s3gw01.storage.simverse
+    config:
+      profile: minio_s3
+
+  - id: veeam01
+    vendor: storage
+    ip: 10.10.9.11
+    hostname: veeam01.backup.simverse
+    config:
+      profile: veeam_backup
+
+  - id: jenkins01
+    vendor: webapp
+    ip: 10.10.10.30
+    hostname: jenkins01.dev.simverse
+    config:
+      profile: jenkins_ci

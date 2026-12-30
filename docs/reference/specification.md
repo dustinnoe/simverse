@@ -20,9 +20,10 @@
 | **Deployment** | Multi-stage Alpine container | `Dockerfile` + `docker-compose.yml` |
 | **Domain & TLS** | Configurable TLD (`*.simverse`) + auto-generated ECDSA Root CA | `crypto/tls`, `crypto/x509` |
 | **Split-DNS** | Embedded `:53/udp` & `:53/tcp` server | `github.com/miekg/dns` |
-| **Virtual Network** | `10.10.0.0/16` Tier 1 `LocalAddr()` + Tier 2 embedded WireGuard | `golang.zx2c4.com/wireguard` + `gvisor.dev/gvisor` |
+| **Virtual Network** | `10.10.0.0/16` Tier 1 `LocalAddr()`, Direct Local TUN, & Tier 2 embedded WireGuard + multi-hop L3/L2 topology | `golang.zx2c4.com/wireguard` + `gvisor.dev/gvisor` |
 | **Persistence** | Embedded SQLite WAL (default) & PostgreSQL via DSN | `modernc.org/sqlite` + `github.com/jackc/pgx/v5/stdlib` |
-| **Device Protocols** | PAN-OS XML API, Mock SSH CLI, SNMPv2c | `golang.org/x/crypto/ssh`, `github.com/gosnmp/gosnmp` |
+| **Device Protocols** | SSH, SNMPv1/v2c, SMB2/3 + DCE/RPC, WMI/DCOM, WinRM, plus `CustomPortsTwin` (SQL, LDAP/KRB, MQTT, Modbus, S7, OPC-UA, Redfish/IPMI, JetDirect/IPP, SIP, SMTP/IMAP, RADIUS, S3, K8s/Docker) | `golang.org/x/crypto/ssh`, `github.com/gosnmp/gosnmp`, pure-Go stdlib codecs |
+| **Telemetry Bus** | In-process pub/sub ring buffer (`/_admin/events`) with live SIEM ingestion | `internal/core/telemetry.go` |
 
 ## 3. Core Go Interfaces
 
@@ -48,10 +49,19 @@ type DeviceTwin interface {
     Seed(ctx context.Context, data map[string]any) error
     Reset(ctx context.Context) error
 }
+
+// Optional DeviceTwin / SaaSTwin capabilities:
+//   - CustomPortsTwin / CustomTCPTwin / CustomUDPTwin / CustomHTTPTwin (arbitrary L4/L7 ports)
+//   - PortPolicyTwin, ServiceChangeNotifier, TLSCertTwin, DedicatedIPTwin
+//   - TelemetryAware (publish/subscribe on shared TelemetryBus)
 ```
 
-## 4. v0.1 Milestone Scope
+## 4. Built-In Twin Scope (`71` Twins · `149` Profiles)
 
-- **Core Engine:** Dynamic TLS CA, embedded `*.simverse` Split-DNS, Host/SNI router, `/_admin` control plane (`reset`, `seed`, `faults`, `snapshot`, `rollback`, `audit`, `ca.pem`, `wg-client.conf`), and SQLite/PostgreSQL backing store.
-- **SaaS Twins:** GitHub, Jira, and Slack.
-- **Network Device Twins:** Palo Alto PAN-OS firewall (`10.10.0.1`, XML API + SSH CLI) and Cisco IOS switch/router (`10.10.0.2`, SSH CLI + SNMPv2c).
+- **Core Engine:** Dynamic TLS CA, embedded `*.simverse` Split-DNS (+ PTR), Host/SNI router, multi-hop L3/L2 topology engine, Direct Local TUN & embedded WireGuard, `CustomPortsTwin` arbitrary port dispatch, shared `TelemetryBus`, `/_admin` control plane (`reset`, `seed`, `twins`, `network`, `events`, `faults`, `snapshot`, `rollback`, `audit`, `ca.pem`, `wg-client.conf`), and SQLite/PostgreSQL backing store.
+- **SaaS & Cloud/SecOps Control Planes (`50` built-in, auto-registered at boot):** 44 productivity, workspace, project, CRM, commerce, support, messaging, people-ops, AI, DevOps, edge, and identity SaaS APIs plus 6 Cloud IaaS & SecOps planes (`aws`, `siem`, `edr`, `servicenow`, `vault`, `threatintel`).
+- **Device & Infrastructure Twins (`21` classes · `149` profiles):**
+  - 7 network appliance vendors (`paloalto`, `cisco_ios`, `f5_bigip`, `fortinet`, `juniper`, `arista`, `aruba` — 86 profiles)
+  - 3 endpoint OS classes (`linux`, `windows`, `macos` — 14 profiles)
+  - 5 IoT, OT/ICS, OOB & peripheral classes (`iot`, `ics`, `bmc`, `printer`, `facility` — 23 profiles)
+  - 6 data, directory, network service, compute, storage & web classes (`database`, `ad_dc`, `netservices`, `compute`, `storage`, `webapp` — 26 profiles)

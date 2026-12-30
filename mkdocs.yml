@@ -82,18 +82,86 @@ nav:
       - State, Scenarios, Snapshots & Audits: field-guide/state-scenarios-and-snapshots.md
   - Simulated Twins:
       - Overview: twins/index.md
-      - GitHub SaaS Twin: twins/github.md
-      - Jira SaaS Twin: twins/jira.md
-      - Slack SaaS Twin: twins/slack.md
-      - Palo Alto PAN-OS Firewall Twin: twins/paloalto.md
-      - Cisco IOS Switch/Router Twin: twins/cisco-ios.md
-      - F5 BIG-IP / BIG-IQ Twin: twins/f5-bigip.md
-      - Fortinet FortiOS Twin: twins/fortinet.md
-      - Juniper Junos OS Twin: twins/juniper.md
-      - Arista EOS Twin: twins/arista.md
-      - HPE Aruba Twin: twins/aruba.md
-      - Linux Server Twin: twins/linux.md
-      - Windows Client Twin: twins/windows.md
+      - Productivity & Workspace Suites:
+          - Google Workspace: twins/google-workspace.md
+          - Microsoft 365 (Graph): twins/microsoft365.md
+          - Notion: twins/notion.md
+          - Airtable: twins/airtable.md
+          - Confluence: twins/confluence.md
+          - Coda: twins/coda.md
+          - Smartsheet: twins/smartsheet.md
+          - Miro: twins/miro.md
+          - Calendly: twins/calendly.md
+          - Zoom: twins/zoom.md
+          - Dropbox: twins/dropbox.md
+          - Box: twins/box.md
+      - Project & Task Management:
+          - Jira: twins/jira.md
+          - Asana: twins/asana.md
+          - Trello: twins/trello.md
+          - Linear: twins/linear.md
+          - Monday.com: twins/monday.md
+          - ClickUp: twins/clickup.md
+          - Todoist: twins/todoist.md
+      - Commerce, Billing & Document Intake:
+          - Stripe: twins/stripe.md
+          - Shopify: twins/shopify.md
+          - Xero: twins/xero.md
+          - Shippo: twins/shippo.md
+          - DocuSign: twins/docusign.md
+          - Typeform: twins/typeform.md
+      - CRM, Marketing, Support & Messaging:
+          - HubSpot: twins/hubspot.md
+          - Salesforce: twins/salesforce.md
+          - Mailchimp: twins/mailchimp.md
+          - Contentful: twins/contentful.md
+          - Zendesk: twins/zendesk.md
+          - Intercom: twins/intercom.md
+          - Slack: twins/slack.md
+          - Discord: twins/discord.md
+          - Twilio: twins/twilio.md
+          - SendGrid: twins/sendgrid.md
+      - People, AI, DevOps & Identity:
+          - BambooHR: twins/bamboohr.md
+          - Greenhouse: twins/greenhouse.md
+          - OpenAI: twins/openai.md
+          - GitHub: twins/github.md
+          - GitLab: twins/gitlab.md
+          - Vercel: twins/vercel.md
+          - Cloudflare: twins/cloudflare.md
+          - PagerDuty: twins/pagerduty.md
+          - Okta: twins/okta.md
+      - Cloud IaaS, Security & IT Ops:
+          - AWS (IAM / EC2 / S3 / IMDS): twins/aws.md
+          - SIEM (Splunk HEC & Search): twins/siem.md
+          - EDR / XDR (Falcon): twins/edr.md
+          - ServiceNow (ITSM & CMDB): twins/servicenow.md
+          - HashiCorp Vault (KV / PKI / Transit): twins/vault.md
+          - Threat Intel (VirusTotal & AbuseIPDB): twins/threatintel.md
+      - Network & Endpoint Devices:
+          - Palo Alto PAN-OS Firewall: twins/paloalto.md
+          - Cisco IOS Switch/Router: twins/cisco-ios.md
+          - F5 BIG-IP / BIG-IQ: twins/f5-bigip.md
+          - Fortinet FortiOS: twins/fortinet.md
+          - Juniper Junos OS: twins/juniper.md
+          - Arista EOS: twins/arista.md
+          - HPE Aruba: twins/aruba.md
+          - Linux Server: twins/linux.md
+          - Windows Client / Server: twins/windows.md
+          - macOS Endpoint: twins/macos.md
+      - IoT, OT/ICS, BMC & Peripherals:
+          - IoT & Smart-Building Devices: twins/iot.md
+          - OT / ICS PLCs & SCADA HMI: twins/ics.md
+          - Bare-Metal BMC (Redfish / IPMI): twins/bmc.md
+          - Network Printers & MFPs: twins/printer.md
+          - VoIP / UC & Data-Center UPS / PDU: twins/facility.md
+      - Data, Directory, Compute & Web Infrastructure:
+          - Databases, Search & Caches: twins/database.md
+          - Active Directory DC & LDAP / Kerberos: twins/ad-dc.md
+          - Enterprise Mail, Proxy, RADIUS & DDI: twins/netservices.md
+          - Hypervisors, Kubernetes & Docker: twins/compute.md
+          - Storage, NAS / S3 & Backup Appliances: twins/storage.md
+          - Web Applications & Middleware: twins/webapp.md
       - Writing Custom Twins (Go API): twins/custom-twins.md
   - Orchestration & Operations:
       - Scenarios & Seeding: operate/scenarios.md

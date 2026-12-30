@@ -1,18 +1,97 @@
 # Simulated Twins
 
 <div class="sv-banner" markdown="1">
-Simverse ships with **twelve built-in twins** split into two categories: **SaaS Twins** (`github`, `jira`, `slack`) served over HTTP/HTTPS on `*.simverse`, and **Device Twins** (`paloalto`, `cisco_ios`, `f5_bigip`, `fortinet`, `juniper`, `arista`, `aruba`, `linux`, `windows`) bound to dedicated virtual IP addresses inside `SIMVERSE_DEVICE_CIDR` (`10.10.0.0/16` by default).
+Simverse ships with **71 built-in twins** split into two categories: **50 SaaS & Control-Plane Twins** served over HTTP/HTTPS on `*.simverse` (all registered automatically at default boot), and **21 Device & Infrastructure Twins** (`paloalto`, `cisco_ios`, `f5_bigip`, `fortinet`, `juniper`, `arista`, `aruba`, `linux`, `windows`, `macos`, `iot`, `ics`, `bmc`, `printer`, `facility`, `database`, `ad_dc`, `netservices`, `compute`, `storage`, `webapp`) bound to dedicated virtual IP addresses inside `SIMVERSE_DEVICE_CIDR` (`10.10.0.0/16` by default).
 
 Every twin boots with realistic defaults from a minimal declaration and accepts structured YAML/JSON overrides when seeded via `-scenario`, `POST /_admin/seed`, or the dynamic twin endpoints (`POST /_admin/twins/devices` and `POST /_admin/twins/saas`).
 </div>
 
-## Supported Twins at a Glance
+## SaaS & Control-Plane Twins at a Glance (All 50 Loaded at Startup)
+
+### Productivity & Workspace Suites
+
+| Twin | Key (Aliases) | Auth Scheme(s) | Hostnames (`*.simverse`) | Full Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| **Google Workspace** | `google_workspace` (`google`, `gworkspace`, `gmail`, `gdrive`, `gsheets`, `gcalendar`, `gdocs`) | OAuth 2.0 Bearer (`/token`) & API Key | `google`, `oauth2.googleapis`, `gmail.googleapis`, `calendar.googleapis`, `sheets.googleapis`, `drive.googleapis`, `docs.googleapis`, `chat.googleapis`, `forms.googleapis`, `admin.googleapis` | [Google Workspace](google-workspace.md) |
+| **Microsoft 365 (Graph)** | `microsoft365` (`m365`, `msgraph`, `graph`, `outlook`, `teams`, `entra`) | OAuth 2.0 Bearer (`/{tenant}/oauth2/v2.0/token`) | `microsoft365`, `graph`, `graph.microsoft`, `login.microsoftonline` | [Microsoft 365](microsoft365.md) |
+| **Notion** | `notion` | Bearer + `Notion-Version`, OAuth 2.0 Basic | `notion`, `api.notion` | [Notion](notion.md) |
+| **Airtable** | `airtable` | Bearer PAT & OAuth 2.0 | `airtable`, `api.airtable` | [Airtable](airtable.md) |
+| **Confluence** | `confluence` | HTTP Basic (`email:token`) & OAuth 2.0 Bearer | `confluence` | [Confluence](confluence.md) |
+| **Coda** | `coda` | Bearer API Token | `coda` | [Coda](coda.md) |
+| **Smartsheet** | `smartsheet` | Bearer & OAuth 2.0 | `smartsheet`, `api.smartsheet` | [Smartsheet](smartsheet.md) |
+| **Miro** | `miro` | Bearer & OAuth 2.0 | `miro`, `api.miro` | [Miro](miro.md) |
+| **Calendly** | `calendly` | Bearer PAT & OAuth 2.0 | `calendly`, `api.calendly`, `auth.calendly` | [Calendly](calendly.md) |
+| **Zoom** | `zoom` | Bearer & S2S/OAuth 2.0 | `zoom`, `api.zoom` | [Zoom](zoom.md) |
+| **Dropbox** | `dropbox` | Bearer & OAuth 2.0 (`Dropbox-API-Arg`) | `dropbox`, `api.dropboxapi`, `content.dropboxapi` | [Dropbox](dropbox.md) |
+| **Box** | `box` | Bearer & OAuth 2.0 | `box`, `api.box`, `upload.box` | [Box](box.md) |
+
+### Project & Task Management
+
+| Twin | Key (Aliases) | Auth Scheme(s) | Hostnames (`*.simverse`) | Full Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| **Jira** | `jira` | Basic / Bearer | `jira` | [Jira](jira.md) |
+| **Asana** | `asana` | Bearer PAT & OAuth 2.0 | `asana`, `app.asana` | [Asana](asana.md) |
+| **Trello** | `trello` | `?key=&token=` & `Authorization: OAuth` | `trello`, `api.trello` | [Trello](trello.md) |
+| **Linear** | `linear` | Raw API Key (`Authorization: lin_api_...`) & OAuth 2.0 Bearer | `linear`, `api.linear` | [Linear](linear.md) |
+| **Monday.com** | `monday` (`monday.com`) | Raw Token / Bearer & OAuth 2.0 | `monday`, `api.monday` | [Monday.com](monday.md) |
+| **ClickUp** | `clickup` | Raw PAT (`Authorization: pk_...`) & OAuth 2.0 Bearer | `clickup`, `api.clickup` | [ClickUp](clickup.md) |
+| **Todoist** | `todoist` | Bearer & OAuth 2.0 | `todoist`, `api.todoist` | [Todoist](todoist.md) |
+
+### Commerce, Billing, Shipping & Document Intake
+
+| Twin | Key (Aliases) | Auth Scheme(s) | Hostnames (`*.simverse`) | Full Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| **Stripe** | `stripe` | Bearer & Basic (`sk_test_...:`) | `stripe`, `api.stripe` | [Stripe](stripe.md) |
+| **Shopify** | `shopify` | `X-Shopify-Access-Token` & OAuth 2.0 | `shopify`, `store.myshopify` | [Shopify](shopify.md) |
+| **Xero** | `xero` | OAuth 2.0 Bearer + `Xero-Tenant-Id` | `xero`, `api.xero`, `identity.xero` | [Xero](xero.md) |
+| **Shippo** | `shippo` (`goshippo`) | `Authorization: ShippoToken` & OAuth 2.0 Bearer | `shippo`, `api.goshippo` | [Shippo](shippo.md) |
+| **DocuSign** | `docusign` | OAuth 2.0 Bearer / JWT Grant | `docusign`, `account.docusign`, `demo.docusign` | [DocuSign](docusign.md) |
+| **Typeform** | `typeform` | Bearer PAT & OAuth 2.0 | `typeform`, `api.typeform` | [Typeform](typeform.md) |
+
+### CRM, Marketing, CMS, Support & Messaging
+
+| Twin | Key (Aliases) | Auth Scheme(s) | Hostnames (`*.simverse`) | Full Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| **HubSpot** | `hubspot` | Bearer Private App & OAuth 2.0 | `hubspot`, `api.hubapi` | [HubSpot](hubspot.md) |
+| **Salesforce** | `salesforce` (`sfdc`) | OAuth 2.0 Bearer (`/services/oauth2/token`) | `salesforce`, `login.salesforce` | [Salesforce](salesforce.md) |
+| **Mailchimp** | `mailchimp` | Basic (`anystring:<key>-us1`) & OAuth 2.0 | `mailchimp`, `us1.api.mailchimp` | [Mailchimp](mailchimp.md) |
+| **Contentful** | `contentful` | CMA Bearer, CDA/CPA Bearer or `?access_token=` | `contentful`, `api.contentful`, `cdn.contentful`, `preview.contentful` | [Contentful](contentful.md) |
+| **Zendesk** | `zendesk` | Basic (`email/token:key`, `email:pass`) & OAuth 2.0 Bearer | `zendesk` | [Zendesk](zendesk.md) |
+| **Intercom** | `intercom` | Bearer & OAuth 2.0 | `intercom`, `api.intercom` | [Intercom](intercom.md) |
+| **Slack** | `slack` | Bearer | `slack`, `api.slack` | [Slack](slack.md) |
+| **Discord** | `discord` | `Authorization: Bot`, OAuth 2.0 Bearer, Webhook URL Token | `discord` | [Discord](discord.md) |
+| **Twilio** | `twilio` | HTTP Basic (`AccountSid:AuthToken` / `ApiKeySid:Secret`) | `twilio`, `api.twilio`, `verify.twilio` | [Twilio](twilio.md) |
+| **SendGrid** | `sendgrid` | Bearer API Key (`SG....`) | `sendgrid`, `api.sendgrid` | [SendGrid](sendgrid.md) |
+
+### People Ops, AI, DevOps, Edge & Identity
+
+| Twin | Key (Aliases) | Auth Scheme(s) | Hostnames (`*.simverse`) | Full Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| **BambooHR** | `bamboohr` (`bamboo`) | Basic (`<api_key>:x`) & OAuth 2.0 Bearer | `bamboohr`, `api.bamboohr` | [BambooHR](bamboohr.md) |
+| **Greenhouse** | `greenhouse` | HTTP Basic (`<api_key>:`) + `On-Behalf-Of` | `greenhouse`, `harvest.greenhouse` | [Greenhouse](greenhouse.md) |
+| **OpenAI** | `openai` | Bearer API Key (`sk-...`) | `openai`, `api.openai` | [OpenAI](openai.md) |
+| **GitHub** | `github` | Bearer / Token | `github`, `api.github` | [GitHub](github.md) |
+| **GitLab** | `gitlab` | `PRIVATE-TOKEN` & OAuth 2.0 Bearer | `gitlab` | [GitLab](gitlab.md) |
+| **Vercel** | `vercel` | Bearer & OAuth 2.0 | `vercel`, `api.vercel` | [Vercel](vercel.md) |
+| **Cloudflare** | `cloudflare` (`cf`) | Bearer API Token & `X-Auth-Email` + `X-Auth-Key` | `cloudflare`, `api.cloudflare` | [Cloudflare](cloudflare.md) |
+| **PagerDuty** | `pagerduty` (`pd`) | `Token token=...`, OAuth 2.0 Bearer, Events v2 `routing_key` | `pagerduty`, `api.pagerduty`, `events.pagerduty` | [PagerDuty](pagerduty.md) |
+| **Okta** | `okta` | `Authorization: SSWS` & OAuth 2.0 Bearer | `okta` | [Okta](okta.md) |
+
+### Cloud IaaS, Security & IT Operations Control Planes
+
+| Twin | Key (Aliases) | Auth Scheme(s) | Hostnames (`*.simverse`) | Full Guide |
+| :--- | :--- | :--- | :--- | :--- |
+| **AWS (Cloud IaaS)** | `aws` (`iam`, `ec2`, `imds`) | AWS SigV4, Bearer, `X-API-Key`, IMDSv2 token | `aws`, `sts.aws`, `iam.aws`, `ec2.aws`, `s3.aws`, `secretsmanager.aws`, `imds.aws` | [AWS](aws.md) |
+| **SIEM (Splunk HEC & Search)** | `siem` (`splunk`, `hec`) | `Authorization: Splunk`, HTTP Basic, Bearer | `siem`, `splunk`, `hec.splunk` | [SIEM](siem.md) |
+| **EDR / XDR (Falcon)** | `edr` (`xdr`, `falcon`, `crowdstrike`) | OAuth 2.0 Bearer (`/oauth2/token`) | `edr`, `falcon`, `api.crowdstrike` | [EDR](edr.md) |
+| **ServiceNow (ITSM & CMDB)** | `servicenow` (`snow`, `itsm`, `cmdb`) | HTTP Basic & OAuth 2.0 Bearer (`/oauth_token.do`) | `servicenow`, `snow` | [ServiceNow](servicenow.md) |
+| **HashiCorp Vault** | `vault` (`hashicorp_vault`, `secrets`) | `X-Vault-Token`, Bearer, AppRole | `vault`, `secrets` | [HashiCorp Vault](vault.md) |
+| **Threat Intel (VT / AbuseIPDB)** | `threatintel` (`virustotal`, `vt`, `abuseipdb`, `ti`) | `x-apikey` (VT v3), `Key` (AbuseIPDB v2), Bearer | `threatintel`, `virustotal`, `abuseipdb` | [Threat Intel](threatintel.md) |
+
+## Device Twins at a Glance
 
 | Twin | Category | Key / Vendor Aliases | Protocols & Ports | Addressing | Loaded at Startup? | Full Guide |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **GitHub** | SaaS | `github` | HTTP `:80`, HTTPS `:443` | `github.simverse`, `api.github.simverse` | Yes | [GitHub Twin](github.md) |
-| **Jira** | SaaS | `jira` | HTTP `:80`, HTTPS `:443` | `jira.simverse` | Yes | [Jira Twin](jira.md) |
-| **Slack** | SaaS | `slack` | HTTP `:80`, HTTPS `:443` | `slack.simverse`, `api.slack.simverse` | Yes | [Slack Twin](slack.md) |
 | **Palo Alto PAN-OS** | Device | `paloalto` (`panos`) | XML API `:443`, SSH `:22`, HTTP `:80` | Virtual IP or localhost fallback | Yes (`fw01`, `10.10.0.1`) | [Palo Alto Twin](paloalto.md) |
 | **Cisco IOS** | Device | `cisco_ios` (`cisco`, `ios`) | SSH `:22`, SNMPv2c `:161/udp`, HTTP `:80` | Virtual IP or localhost fallback | Yes (`sw01`, `10.10.0.2`) | [Cisco IOS Twin](cisco-ios.md) |
 | **F5 BIG-IP / BIG-IQ** | Device | `f5_bigip` (`f5`, `bigip`, `bigiq`, `tmos`) | SSH `:22` (TMSH/Bash), HTTPS `:443` (TMUI + iControl REST), SNMPv1/v2c `:161/udp` | Virtual IP or localhost fallback | On demand | [F5 BIG-IP Twin](f5-bigip.md) |
@@ -22,6 +101,18 @@ Every twin boots with realistic defaults from a minimal declaration and accepts 
 | **HPE Aruba** | Device | `aruba` (`hpe_aruba`, `aruba_cx`, `arubaos`, `clearpass`, `cppm`) | SSH `:22` (CX / AOS-S / ArubaOS / CPPM CLI), HTTPS `:443` (WebUI), SNMPv1/v2c `:161/udp` | Virtual IP or localhost fallback | On demand | [HPE Aruba Twin](aruba.md) |
 | **Linux Server** | Device | `linux` (`ubuntu`, `debian`, `rhel`, `centos`, `rocky`, `alpine`) | OpenSSH `:22` | Virtual IP or localhost fallback | On demand | [Linux Twin](linux.md) |
 | **Windows Client / Server** | Device | `windows` (`win`, `win10`, `win11`, `windows_client`) | SMB2/3 + DCE/RPC `:445`, WMI/DCOM `:135`/`:49152`, WinRM `:5985`/`:5986`, OpenSSH `:22` *(optional)* | Dedicated virtual IP only | On demand | [Windows Twin](windows.md) |
+| **macOS Endpoint** | Device | `macos` (`mac`, `osx`, `darwin`, `apple`, `macbook`) | OpenSSH `:22` (`zsh` + macOS tools), VNC/ARD `:5900`, optional SNMP `:161/udp` | Virtual IP or localhost fallback | On demand | [macOS Twin](macos.md) |
+| **IoT & Smart-Building** | Device | `iot` (`axis`, `hikvision`, `mqtt`, `bacnet`, `bms`, `badge`) | MQTT `:1883`, RTSP `:554`, BACnet/IP `:47808/udp`, ONVIF/HTTP `:80`, HTTPS `:443`, SNMP `:161/udp` | Virtual IP or localhost fallback | On demand | [IoT Twin](iot.md) |
+| **OT / ICS PLC & HMI** | Device | `ics` (`ot`, `plc`, `scada`, `modbus`, `siemens`, `rockwell`, `modicon`) | Modbus TCP `:502`, S7comm `:102`, OPC-UA `:4840`, EtherNet/IP `:44818`, HTTP `:80`, HTTPS `:443`, SNMP `:161/udp` | Virtual IP or localhost fallback | On demand | [OT / ICS Twin](ics.md) |
+| **Bare-Metal BMC** | Device | `bmc` (`idrac`, `ilo`, `ipmi`, `redfish`, `supermicro`, `xcc`, `oob`) | Redfish REST `:443`/`:80`, IPMI/RMCP `:623/udp`, SSH `:22`, SNMP `:161/udp` | Virtual IP or localhost fallback | On demand | [BMC Twin](bmc.md) |
+| **Network Printer / MFP** | Device | `printer` (`mfp`, `jetdirect`, `ipp`, `hp_printer`, `canon`, `ricoh`, `xerox`) | JetDirect/PJL `:9100`, IPP `:631`, HTTP `:80`, HTTPS `:443`, Printer-MIB SNMP `:161/udp` | Virtual IP or localhost fallback | On demand | [Printer Twin](printer.md) |
+| **VoIP / UC & UPS / PDU** | Device | `facility` (`ups`, `pdu`, `apc`, `eaton`, `raritan`, `voip`, `sip`, `asterisk`, `cucm`, `poly`) | SIP `:5060/udp`/`:5060/tcp`, PowerNet/UPS-MIB SNMP `:161/udp`, SSH `:22`, HTTP `:80`, HTTPS `:443` | Virtual IP or localhost fallback | On demand | [Facility Twin](facility.md) |
+| **Databases & Caches** | Device | `database` (`db`, `postgres`, `mysql`, `redis`, `elasticsearch`, `mssql`) | PostgreSQL `:5432`, MySQL `:3306`, Redis `:6379`, Elasticsearch `:9200`, MSSQL `:1433`, HTTPS `:443` | Virtual IP or localhost fallback | On demand | [Database Twin](database.md) |
+| **Active Directory DC / LDAP** | Device | `ad_dc` (`ad`, `active_directory`, `dc`, `ldap`, `openldap`, `kerberos`) | LDAP `:389`, LDAPS `:636`, Kerberos KDC `:88/tcp`/`:88/udp`, ADCS/REST `:80`/`:443`, SNMP `:161/udp` | Virtual IP or localhost fallback | On demand | [AD DC Twin](ad-dc.md) |
+| **Mail, Proxy, RADIUS & DDI** | Device | `netservices` (`mail`, `smtp`, `imap`, `proxy`, `squid`, `radius`, `tacacs`, `ipam`, `infoblox`) | SMTP `:25`/`:587`, IMAP `:143`, Squid Proxy `:3128`, RADIUS `:1812`/`:1813/udp`, TACACS+ `:49`, WAPI `:80`/`:443` | Virtual IP or localhost fallback | On demand | [NetServices Twin](netservices.md) |
+| **Hypervisors & Kubernetes** | Device | `compute` (`hypervisor`, `vmware`, `vcenter`, `proxmox`, `kubernetes`, `k8s`, `docker`) | vSphere `:443`, Proxmox `:8006`, K8s API `:6443`, Kubelet `:10250`, Docker `:2375`/`:2376`, SSH `:22` | Virtual IP or localhost fallback | On demand | [Compute Twin](compute.md) |
+| **Storage, NAS / S3 & Backup** | Device | `storage` (`nas`, `netapp`, `ontap`, `synology`, `minio`, `s3`, `backup`, `veeam`) | ONTAP REST `:443`, Synology DSM `:5000`/`:5001`, S3 `:9000`, Veeam `:9419`, FTP `:21`, SSH `:22`, SNMP `:161/udp` | Virtual IP or localhost fallback | On demand | [Storage Twin](storage.md) |
+| **Web Apps & Middleware** | Device | `webapp` (`web`, `nginx`, `apache`, `iis`, `tomcat`, `grafana`, `jenkins`) | HTTP `:80`/`:3000`/`:8080`, HTTPS `:443` (custom routes, headers & TLS policy) | Virtual IP or localhost fallback | On demand | [WebApp Twin](webapp.md) |
 
 ## How Twins Are Started
 
@@ -51,7 +142,7 @@ devices:
 
 ## SaaS Twins
 
-All three SaaS twins (`github`, `jira`, and `slack`) are registered automatically when `simversed` starts with empty stores. You only need to include them in a scenario when seeding initial records, or call `POST /_admin/twins/saas` if a twin was previously unloaded.
+All **50 built-in SaaS & Control-Plane twins** are registered automatically when `simversed` starts with empty stores and enforce their respective documented authentication schemes (Bearer, OAuth 2.0 token endpoints, HTTP Basic, AWS SigV4, `X-Vault-Token`, `Authorization: Splunk`, API-key headers/query params, `SSWS`, `ShippoToken`, `X-Shopify-Access-Token`, etc.). You only need to include a twin in a scenario when seeding initial records or custom credentials, or call `POST /_admin/twins/saas` if a twin was previously unloaded. Refer to each twin's dedicated guide above for its exact endpoints, default credentials, and YAML seed keys.
 
 ### GitHub (`github`)
 

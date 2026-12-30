@@ -64,9 +64,10 @@ type TUNStatusProvider interface {
 type AdminHandler struct {
 	registry *Registry
 	store    *store.Store
-	faults   *FaultEngine
-	topology *TopologyEngine
-	ca       *CA
+	faults    *FaultEngine
+	topology  *TopologyEngine
+	telemetry *TelemetryBus
+	ca        *CA
 	seeder   Seeder
 	twins    TwinManager
 	wg       WGConfigProvider
@@ -105,6 +106,7 @@ func NewAdminHandler(registry *Registry, st *store.Store, faults *FaultEngine, c
 	a.mux.HandleFunc("/_admin/snapshot", a.handleSnapshot)
 	a.mux.HandleFunc("/_admin/rollback", a.handleRollback)
 	a.mux.HandleFunc("/_admin/audit", a.handleAudit)
+	a.mux.HandleFunc("/_admin/events", a.handleEvents)
 	a.mux.HandleFunc("/_admin/ca.pem", a.handleCAPEM)
 	a.mux.HandleFunc("/_admin/wg-client.conf", a.handleWGClientConf)
 	return a
@@ -136,6 +138,11 @@ func (a *AdminHandler) SetTUNProvider(tp TUNStatusProvider) {
 // SetTopology wires the virtual network TopologyEngine for /_admin/network* endpoints.
 func (a *AdminHandler) SetTopology(t *TopologyEngine) {
 	a.topology = t
+}
+
+// SetTelemetryBus wires the shared TelemetryBus for /_admin/events endpoints.
+func (a *AdminHandler) SetTelemetryBus(bus *TelemetryBus) {
+	a.telemetry = bus
 }
 
 func (a *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -418,6 +425,9 @@ func (a *AdminHandler) handleReset(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("clear_audit") == "true" && a.store != nil {
 		_ = a.store.ClearAudit(r.Context())
+	}
+	if r.URL.Query().Get("clear_events") == "true" && a.telemetry != nil {
+		a.telemetry.Clear()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "reset",
@@ -714,6 +724,47 @@ func (a *AdminHandler) handleAudit(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "cleared"})
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (a *AdminHandler) handleEvents(w http.ResponseWriter, r *http.Request) {
+	bus := a.telemetry
+	if bus == nil && a.registry != nil {
+		bus = a.registry.TelemetryBus()
+	}
+	if bus == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "telemetry bus not configured")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		events := bus.Query(TelemetryFilter{
+			Source:   r.URL.Query().Get("source"),
+			Category: r.URL.Query().Get("category"),
+			Severity: r.URL.Query().Get("severity"),
+			Limit:    limit,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count":  len(events),
+			"events": events,
+		})
+	case http.MethodPost:
+		var ev TelemetryEvent
+		if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid event JSON: "+err.Error())
+			return
+		}
+		published := bus.Publish(ev)
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"status": "published",
+			"event":  published,
+		})
+	case http.MethodDelete:
+		bus.Clear()
 		writeJSON(w, http.StatusOK, map[string]any{"status": "cleared"})
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

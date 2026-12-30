@@ -199,8 +199,9 @@ func (nr *NetRouter) SyncDevices() {
 
 func (nr *NetRouter) syncTier1Locked(ctx context.Context) {
 	type desiredItem struct {
-		dev   DeviceTwin
-		proto string
+		dev        DeviceTwin
+		proto      string
+		customPort *CustomPort
 	}
 
 	desiredIPs := make(map[netip.Addr]bool)
@@ -220,6 +221,11 @@ func (nr *NetRouter) syncTier1Locked(ctx context.Context) {
 			}
 			key := listenerKey(dev.ID(), ip, proto)
 			desiredListeners[key] = desiredItem{dev: dev, proto: proto}
+		}
+		for _, cp := range DeviceCustomPorts(dev) {
+			cpCopy := cp
+			key := customListenerKey(dev.ID(), ip, cpCopy)
+			desiredListeners[key] = desiredItem{dev: dev, proto: cpCopy.Name, customPort: &cpCopy}
 		}
 	}
 
@@ -301,7 +307,13 @@ func (nr *NetRouter) syncTier1Locked(ctx context.Context) {
 			grp = newDeviceConnGroup(ctx)
 			nr.devGroups[gKey] = grp
 		}
-		closer, err := nr.bindTier1Listener(grp, item.dev, item.proto)
+		var closer func()
+		var err error
+		if item.customPort != nil {
+			closer, err = nr.bindTier1CustomListener(grp, item.dev, *item.customPort)
+		} else {
+			closer, err = nr.bindTier1Listener(grp, item.dev, item.proto)
+		}
 		if err != nil {
 			nr.logger.Warn("failed to bind Tier 1 device listener",
 				"device", item.dev.ID(), "ip", ip.String(), "proto", item.proto, "err", err)
@@ -315,8 +327,10 @@ func (nr *NetRouter) syncTier1Locked(ctx context.Context) {
 
 func (nr *NetRouter) syncFallbackLocked(ctx context.Context) {
 	type desiredItem struct {
-		dev   DeviceTwin
-		proto string
+		dev        DeviceTwin
+		proto      string
+		customPort *CustomPort
+		customIdx  int
 	}
 
 	desiredDevIDs := make(map[string]bool)
@@ -346,6 +360,11 @@ func (nr *NetRouter) syncFallbackLocked(ctx context.Context) {
 			}
 			key := listenerKey(dev.ID(), ip, proto)
 			desiredListeners[key] = desiredItem{dev: dev, proto: proto}
+		}
+		for idx, cp := range DeviceCustomPorts(dev) {
+			cpCopy := cp
+			key := customListenerKey(dev.ID(), ip, cpCopy)
+			desiredListeners[key] = desiredItem{dev: dev, proto: cpCopy.Name, customPort: &cpCopy, customIdx: idx}
 		}
 	}
 
@@ -419,7 +438,14 @@ func (nr *NetRouter) syncFallbackLocked(ctx context.Context) {
 			nr.devGroups[gKey] = grp
 		}
 
-		closer, addr, err := nr.bindFallbackListener(grp, dev, item.proto, offset)
+		var closer func()
+		var addr string
+		var err error
+		if item.customPort != nil {
+			closer, addr, err = nr.bindFallbackCustomListener(grp, dev, *item.customPort, offset+3+item.customIdx)
+		} else {
+			closer, addr, err = nr.bindFallbackListener(grp, dev, item.proto, offset)
+		}
 		if err != nil {
 			nr.logger.Warn("failed to bind fallback device listener",
 				"device", dev.ID(), "proto", item.proto, "err", err)
@@ -474,6 +500,53 @@ func (nr *NetRouter) bindFallbackListener(grp *deviceConnGroup, dev DeviceTwin, 
 		}
 		go nr.acceptSNMPLoop(grp, pc, dev)
 		return func() { _ = pc.Close() }, pc.LocalAddr().String(), nil
+
+	default:
+		return nil, "", nil
+	}
+}
+
+func (nr *NetRouter) bindFallbackCustomListener(grp *deviceConnGroup, dev DeviceTwin, cp CustomPort, targetPort int) (func(), string, error) {
+	switch cp.Network {
+	case "tcp":
+		tcpDev, ok := dev.(CustomTCPTwin)
+		if !ok {
+			return nil, "", nil
+		}
+		ln, err := listenWithFallback("tcp", fmt.Sprintf("127.0.0.1:%d", targetPort))
+		if err != nil {
+			return nil, "", err
+		}
+		go nr.acceptCustomTCPLoop(grp, ln, dev, tcpDev, cp)
+		return func() { _ = ln.Close() }, ln.Addr().String(), nil
+
+	case "udp":
+		udpDev, ok := dev.(CustomUDPTwin)
+		if !ok {
+			return nil, "", nil
+		}
+		pc, err := listenPacketWithFallback("udp", fmt.Sprintf("127.0.0.1:%d", targetPort))
+		if err != nil {
+			return nil, "", err
+		}
+		go nr.acceptCustomUDPLoop(grp, pc, dev, udpDev, cp)
+		return func() { _ = pc.Close() }, pc.LocalAddr().String(), nil
+
+	case "http":
+		ln, err := listenWithFallback("tcp", fmt.Sprintf("127.0.0.1:%d", targetPort))
+		if err != nil {
+			return nil, "", err
+		}
+		closer := nr.serveCustomHTTPListener(grp, dev, cp, ln, false)
+		return closer, ln.Addr().String(), nil
+
+	case "https":
+		ln, err := listenWithFallback("tcp", fmt.Sprintf("127.0.0.1:%d", targetPort))
+		if err != nil {
+			return nil, "", err
+		}
+		closer := nr.serveCustomHTTPListener(grp, dev, cp, ln, true)
+		return closer, ln.Addr().String(), nil
 
 	default:
 		return nil, "", nil
@@ -671,6 +744,188 @@ func (nr *NetRouter) bindTier1Listener(grp *deviceConnGroup, dev DeviceTwin, pro
 	default:
 		return nil, nil
 	}
+}
+
+func (nr *NetRouter) bindTier1CustomListener(grp *deviceConnGroup, dev DeviceTwin, cp CustomPort) (func(), error) {
+	ipStr := dev.IP().Unmap().String()
+	addr := fmt.Sprintf("%s:%d", ipStr, cp.Port)
+	switch cp.Network {
+	case "tcp":
+		tcpDev, ok := dev.(CustomTCPTwin)
+		if !ok {
+			return nil, nil
+		}
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		go nr.acceptCustomTCPLoop(grp, ln, dev, tcpDev, cp)
+		return func() { _ = ln.Close() }, nil
+
+	case "udp":
+		udpDev, ok := dev.(CustomUDPTwin)
+		if !ok {
+			return nil, nil
+		}
+		pc, err := net.ListenPacket("udp", addr)
+		if err != nil {
+			return nil, err
+		}
+		go nr.acceptCustomUDPLoop(grp, pc, dev, udpDev, cp)
+		return func() { _ = pc.Close() }, nil
+
+	case "http":
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		return nr.serveCustomHTTPListener(grp, dev, cp, ln, false), nil
+
+	case "https":
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		return nr.serveCustomHTTPListener(grp, dev, cp, ln, true), nil
+
+	default:
+		return nil, nil
+	}
+}
+
+func (nr *NetRouter) serveCustomHTTPListener(grp *deviceConnGroup, dev DeviceTwin, cp CustomPort, ln net.Listener, useTLS bool) func() {
+	devCopy := dev
+	devCtx := grp.Context()
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			nr.DispatchCustomHTTP(devCopy, cp, w, r)
+		}),
+		BaseContext:       func(net.Listener) context.Context { return devCtx },
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+	serveLn := ln
+	if useTLS {
+		if tlsCfg := DeviceTLSConfig(devCopy, nr.ca); tlsCfg != nil {
+			serveLn = tls.NewListener(ln, tlsCfg)
+		}
+	}
+	go func() {
+		_ = srv.Serve(serveLn)
+	}()
+	return func() {
+		_ = srv.Close()
+		_ = ln.Close()
+	}
+}
+
+func (nr *NetRouter) acceptCustomTCPLoop(grp *deviceConnGroup, ln net.Listener, dev DeviceTwin, tcpDev CustomTCPTwin, cp CustomPort) {
+	devCtx := grp.Context()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		tc, ok := grp.Track(conn)
+		if !ok {
+			continue
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			nr.DispatchCustomTCP(devCtx, dev, tcpDev, cp, c)
+		}(tc)
+	}
+}
+
+func (nr *NetRouter) acceptCustomUDPLoop(grp *deviceConnGroup, pc net.PacketConn, dev DeviceTwin, udpDev CustomUDPTwin, cp CustomPort) {
+	devCtx := grp.Context()
+	buf := make([]byte, 65535)
+	for {
+		n, remoteAddr, err := pc.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		pkt := make([]byte, n)
+		copy(pkt, buf[:n])
+		go func(payload []byte, raddr net.Addr) {
+			resp, err := nr.DispatchCustomUDP(devCtx, dev, udpDev, cp, raddr, payload)
+			if err != nil || len(resp) == 0 {
+				return
+			}
+			_, _ = pc.WriteTo(resp, raddr)
+		}(pkt, remoteAddr)
+	}
+}
+
+// DispatchCustomTCP applies L4 fault injection, records an audit entry, and invokes tcpDev.HandleCustomTCP.
+func (nr *NetRouter) DispatchCustomTCP(ctx context.Context, dev DeviceTwin, tcpDev CustomTCPTwin, cp CustomPort, conn net.Conn) {
+	start := time.Now()
+	remoteAddr := safeRemoteAddr(conn)
+	path := fmt.Sprintf("/%s/%d", cp.Name, cp.Port)
+	var faultDesc string
+	if nr.faults != nil {
+		drop, desc := nr.faults.ApplyL4(ctx, dev.ID())
+		faultDesc = desc
+		if drop {
+			nr.recordDeviceAudit(ctx, cp.Name, dev, "CONNECT", path, remoteAddr, 503, time.Since(start), faultDesc)
+			return
+		}
+	}
+	err := tcpDev.HandleCustomTCP(ctx, cp.Port, conn)
+	status := 200
+	if err != nil {
+		status = 500
+	}
+	nr.recordDeviceAudit(ctx, cp.Name, dev, "CONNECT", path, remoteAddr, status, time.Since(start), faultDesc)
+}
+
+// DispatchCustomUDP applies L4 fault injection, records an audit entry, and invokes udpDev.HandleCustomUDP.
+func (nr *NetRouter) DispatchCustomUDP(ctx context.Context, dev DeviceTwin, udpDev CustomUDPTwin, cp CustomPort, remoteAddr net.Addr, pkt []byte) ([]byte, error) {
+	start := time.Now()
+	raddr := ""
+	if remoteAddr != nil {
+		raddr = remoteAddr.String()
+	}
+	path := fmt.Sprintf("/%s/%d", cp.Name, cp.Port)
+	var faultDesc string
+	if nr.faults != nil {
+		drop, desc := nr.faults.ApplyL4(ctx, dev.ID())
+		faultDesc = desc
+		if drop {
+			nr.recordDeviceAudit(ctx, cp.Name, dev, "DGRAM", path, raddr, 503, time.Since(start), faultDesc)
+			return nil, nil
+		}
+	}
+	resp, err := udpDev.HandleCustomUDP(ctx, cp.Port, remoteAddr, pkt)
+	status := 200
+	if err != nil {
+		status = 500
+	}
+	nr.recordDeviceAudit(ctx, cp.Name, dev, "DGRAM", path, raddr, status, time.Since(start), faultDesc)
+	return resp, err
+}
+
+// DispatchCustomHTTP applies HTTP fault injection, records an audit entry, and invokes CustomHTTPTwin or HandleHTTP.
+func (nr *NetRouter) DispatchCustomHTTP(dev DeviceTwin, cp CustomPort, w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	bodySnapshot := snapshotRequestBody(r)
+	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+
+	var faultDesc string
+	if nr.faults != nil {
+		handled, desc := nr.faults.ApplyHTTP(r.Context(), dev.ID(), rec, r)
+		faultDesc = desc
+		if handled {
+			nr.recordDeviceAudit(r.Context(), cp.Name, dev, r.Method, r.URL.Path, r.RemoteAddr, rec.status, time.Since(start), faultDesc)
+			return
+		}
+	}
+	if hTwin, ok := dev.(CustomHTTPTwin); ok {
+		hTwin.HandleCustomHTTP(cp.Port, rec, r)
+	} else {
+		dev.HandleHTTP(rec, r)
+	}
+	_ = bodySnapshot
+	nr.recordDeviceAudit(r.Context(), cp.Name, dev, r.Method, r.URL.Path, r.RemoteAddr, rec.status, time.Since(start), faultDesc)
 }
 
 func (nr *NetRouter) serveDeviceHTTPListener(grp *deviceConnGroup, dev DeviceTwin, ln net.Listener, useTLS bool) func() {
@@ -1004,4 +1259,8 @@ func (nr *NetRouter) recordDeviceAudit(ctx context.Context, proto string, dev De
 
 func listenerKey(devID string, ip netip.Addr, proto string) string {
 	return strings.ToLower(strings.TrimSpace(devID)) + "|" + ip.Unmap().String() + "|" + proto
+}
+
+func customListenerKey(devID string, ip netip.Addr, cp CustomPort) string {
+	return fmt.Sprintf("%s|%s|custom:%s:%s:%d", strings.ToLower(strings.TrimSpace(devID)), ip.Unmap().String(), cp.Name, cp.Network, cp.Port)
 }
